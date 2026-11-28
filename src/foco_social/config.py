@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     embeddings: Literal["tfidf", "sentence-transformers"] = "tfidf"  # solo para kmeans
     embedding_model: str = "paraphrase-multilingual-MiniLM-L12-v2"
     max_llm_reassign: int = 120  # tope de mensajes dudosos que revisa el LLM por nivel
+
+    # Observabilidad
+    trace_full_prompts: bool = False  # por defecto los prompts se guardan truncados
+    max_cost_usd: float | None = None  # presupuesto por corrida; None = sin límite
+    llm_prices: dict[str, tuple[float, float]] = {}  # USD por millón de tokens (in, out)
     seed: int = 42
 
     runs_dir: Path = Path("runs")
