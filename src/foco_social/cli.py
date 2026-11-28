@@ -15,11 +15,14 @@ from foco_social.config import Settings, get_settings
 from foco_social.evaluation.metrics import compare, evaluate, level
 from foco_social.graph.nodes import plan_keywords
 from foco_social.llm import LLM
+from foco_social.observability import JsonlSink, read_jsonl
 from foco_social.runner import AnalysisResult, run_analysis, save_run
 from foco_social.sources import StaticSource
+from foco_social.trace_view import render_summary, render_tree, summarize_trace
 
 log = logging.getLogger("foco_social")
 METHODS = ["kmeans", "lda", "bertopic"]
+TRACE_FILE = "trace.jsonl"
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -112,6 +115,17 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_prepare_boca)
 
+    p = sub.add_parser("trace", help="Muestra la ejecución paso a paso de una corrida")
+    p.add_argument(
+        "run",
+        nargs="?",
+        default="last",
+        help="Carpeta de la corrida, su trace.jsonl, parte de su nombre, o 'last' (default)",
+    )
+    p.add_argument("--kind", help="Solo estos tipos de span, separados por coma (p. ej. llm)")
+    p.add_argument("--json", action="store_true", help="Resumen y spans en JSON")
+    p.set_defaults(func=cmd_trace)
+
     p = sub.add_parser("make-sample", help="Genera el dataset sintético de ejemplo")
     p.add_argument("--out", type=Path, default=Path("data/sample/tweets.csv"))
     p.add_argument("--per-subtopic", type=int, default=40)
@@ -126,7 +140,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def cmd_run(args) -> None:
     settings = _settings(args)
     run_dir = _start_run(settings, args.theme, "run")
-    result = _analyze(args, settings)
+    result = _analyze(args, settings, run_dir)
     save_run(result, settings, run_dir)
     print((run_dir / "report.md").read_text(encoding="utf-8"))
     print(f"Resultados en {run_dir}")
@@ -138,7 +152,7 @@ def cmd_eval(args) -> None:
     if gold is None:
         sys.exit("El dataset no tiene columna 'topic': no hay etiquetas para evaluar.")
     run_dir = _start_run(settings, args.theme, "eval")
-    result = _analyze(args, settings)
+    result = _analyze(args, settings, run_dir)
     save_run(result, settings, run_dir)
     metrics = _evaluate(result, gold, args.depth)
     (run_dir / "eval.json").write_text(json.dumps(metrics, indent=2, ensure_ascii=False), "utf-8")
@@ -152,7 +166,7 @@ def cmd_repro(args) -> None:
     runs = []
     for i in (1, 2):
         log.info("Corrida %d de 2", i)
-        result = _analyze(args, settings)
+        result = _analyze(args, settings, run_dir / f"run{i}")
         save_run(result, settings, run_dir / f"run{i}")
         runs.append(result.assignments_frame().set_index("id")["topic_path"])
 
@@ -201,7 +215,7 @@ def cmd_compare(args) -> None:
             )
             row = {"método": method, "llm": settings.llm_model if use_llm else "-"}
             try:
-                result = _analyze(args, settings, keywords=keywords)
+                result = _analyze(args, settings, run_dir / cell, keywords=keywords)
             except ImportError as e:
                 log.warning("%s omitido: %s", cell, e)
                 rows.append({**row, "error": str(e)})
@@ -229,7 +243,11 @@ def cmd_compare(args) -> None:
                     }
                 )
             row.update(
-                {"segundos": result.stats["seconds"], "llamadas LLM": result.stats["llm_calls"]}
+                {
+                    "segundos": result.stats["seconds"],
+                    "llamadas LLM": result.stats["llm_calls"],
+                    "costo USD": result.stats["cost_usd"],
+                }
             )
             rows.append(row)
 
@@ -296,6 +314,37 @@ def cmd_prepare_boca(args) -> None:
     print(f"Datasets de benchmark generados en {args.out_dir}")
 
 
+def cmd_trace(args) -> None:
+    path = _find_trace(args.run, get_settings().runs_dir)
+    spans = read_jsonl(path)
+    if not spans:
+        sys.exit(f"La traza {path} está vacía.")
+    summary = summarize_trace(spans)
+    if args.json:
+        print(json.dumps({"summary": summary, "spans": spans}, indent=2, ensure_ascii=False))
+        return
+    kinds = {k.strip() for k in args.kind.split(",")} if args.kind else None
+    print(f"Traza: {path}\n")
+    print(render_tree(spans, kinds))
+    print()
+    print(render_summary(summary))
+
+
+def _find_trace(run: str, runs_dir: Path) -> Path:
+    """Resuelve el argumento de `foco trace` a un archivo trace.jsonl."""
+    candidate = Path(run)
+    if candidate.is_file():
+        return candidate
+    if (candidate / TRACE_FILE).is_file():
+        return candidate / TRACE_FILE
+    traces = sorted(runs_dir.rglob(TRACE_FILE), key=lambda p: p.stat().st_mtime, reverse=True)
+    if run != "last":
+        traces = [p for p in traces if run in str(p.parent.relative_to(runs_dir))]
+    if not traces:
+        sys.exit(f"No encontré trazas para '{run}' en {runs_dir}/")
+    return traces[0]
+
+
 def cmd_make_sample(args) -> None:
     from foco_social.evaluation.synthetic import generate
 
@@ -319,20 +368,29 @@ def _settings(args, **overrides) -> Settings:
     )
 
 
-def _analyze(args, settings: Settings, keywords: list[str] | None = None) -> AnalysisResult:
+def _analyze(
+    args, settings: Settings, run_dir: Path, keywords: list[str] | None = None
+) -> AnalysisResult:
+    """Corre el agente y escribe su traza en `run_dir/trace.jsonl`."""
     if keywords is None and args.keywords:
         keywords = [k.strip() for k in args.keywords.split(",")]
-    return run_analysis(
-        settings,
-        theme=args.theme,
-        keywords=keywords,
-        n_topics=args.topics,
-        n_subtopics=args.subtopics,
-        depth=args.depth,
-        max_tweets=args.max_tweets,
-        since=args.since,
-        until=args.until,
-    )
+    sink = JsonlSink(run_dir / TRACE_FILE)
+    try:
+        return run_analysis(
+            settings,
+            theme=args.theme,
+            keywords=keywords,
+            n_topics=args.topics,
+            n_subtopics=args.subtopics,
+            depth=args.depth,
+            max_tweets=args.max_tweets,
+            since=args.since,
+            until=args.until,
+            run_id=run_dir.name,
+            trace_sink=sink,
+        )
+    finally:
+        sink.close()
 
 
 def _evaluate(result: AnalysisResult, gold: pd.DataFrame, depth: int) -> dict:

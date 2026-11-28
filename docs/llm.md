@@ -41,6 +41,20 @@ respuesta sin llamar a la API.
 - **Cómo desactivarla:** `LLM_CACHE=false`, o borrar `.cache/`. `foco repro` la desactiva
   sola para medir la variación real.
 
+## Trazas
+
+Cada llamada abre un span de tipo `llm` (ver [observability.md](observability.md)) con la
+tarea (`structured(..., task="label_topics")`), los prompts, la respuesta, los tokens que
+informa el proveedor y el costo. Para leer los tokens se pide la respuesta con
+`include_raw=True`; con esa opción, una respuesta que no respeta el esquema no lanza error
+sola, así que `structured` lo lanza (`ValueError`).
+
+La caché guarda la respuesta y su uso de tokens (marca `_foco_cache_v2`); las entradas
+anteriores, que solo tienen la respuesta, se siguen leyendo.
+
+Si la corrida superó `MAX_COST_USD`, `structured` lanza `BudgetExceeded` en vez de llamar al
+modelo, y los nodos usan su alternativa sin LLM.
+
 ## Contadores
 
 `calls` (llamadas reales a la API) y `cache_hits` (respuestas tomadas de la caché). Aparecen

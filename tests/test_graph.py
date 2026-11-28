@@ -17,7 +17,7 @@ class StubLLM(LLM):
         self.enabled = True
         self.requests = []
 
-    def structured(self, schema, system, user):
+    def structured(self, schema, system, user, task=None):
         self.requests.append(schema)
         if schema is SearchPlan:
             return SearchPlan(keywords=KEYWORDS)

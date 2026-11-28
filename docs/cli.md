@@ -11,6 +11,7 @@ Usa `argparse` y delega el trabajo real a `runner.py`.
 | `foco eval` | `cmd_eval` | Igual que `run`, y además compara contra las columnas `topic` / `subtopic` del dataset. Guarda `eval.json` |
 | `foco repro` | `cmd_repro` | Ejecuta dos veces **con la caché del LLM desactivada** y compara las dos corridas entre sí. Guarda `repro.json`, `run1/` y `run2/` |
 | `foco compare` | `cmd_compare` | Corre cada método de tópicos con y sin LLM y arma una tabla de métricas (ver abajo) |
+| `foco trace` | `cmd_trace` | Muestra la ejecución paso a paso de una corrida: la última, o la indicada por carpeta o parte del nombre. `--kind llm` filtra por tipo de span y `--json` devuelve resumen y spans (ver [observability.md](observability.md)) |
 | `foco make-sample` | `cmd_make_sample` | Regenera `data/sample/tweets.csv` con `evaluation/synthetic.py` |
 
 Todos los comandos de análisis comparten las opciones `--theme`, `--keywords`, `--topics`,
@@ -41,8 +42,9 @@ Si BERTopic no está instalado, esa celda se omite con una advertencia y el rest
   las API keys. En Windows fuerza la consola a UTF-8 para que se vean los acentos.
 - **`_settings(args, **overrides)`**: arma la configuración. Las opciones de la línea de
   comandos (`--data`, `--provider`, `--model`) pisan lo que diga `.env`.
-- **`_analyze(args, settings, keywords=None)`**: convierte los argumentos en una llamada a
-  `run_analysis()`. `keywords` permite pasar keywords ya calculadas (lo usa `compare`).
+- **`_analyze(args, settings, run_dir, keywords=None)`**: convierte los argumentos en una
+  llamada a `run_analysis()` y escribe la traza en `run_dir/trace.jsonl`. `keywords` permite
+  pasar keywords ya calculadas (lo usa `compare`).
 - **`_evaluate(result, gold, depth)`**: calcula las métricas contra las etiquetas manuales
   (lo usan `eval` y `compare`).
 - **`_markdown_table(df)`**: tabla Markdown para `results.md`.
