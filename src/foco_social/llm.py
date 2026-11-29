@@ -15,9 +15,11 @@ from langchain.chat_models import init_chat_model
 from pydantic import BaseModel
 
 from foco_social.config import Settings
+from foco_social.observability import BudgetExceeded, get_tracer
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
+CACHE_MARK = "_foco_cache_v2"  # entradas de caché que guardan también el uso de tokens
 
 
 class LLM:
@@ -43,26 +45,70 @@ class LLM:
             kwargs["base_url"] = s.llm_base_url
         return init_chat_model(s.llm_model, model_provider=s.llm_provider, **kwargs)
 
-    def structured(self, schema: type[T], system: str, user: str) -> T:
-        """Llama al modelo y devuelve una instancia validada de `schema`."""
+    def structured(self, schema: type[T], system: str, user: str, task: str | None = None) -> T:
+        """Llama al modelo y devuelve una instancia validada de `schema`.
+
+        `task` nombra la llamada en la traza (p. ej. "label_topics"). Si la corrida superó
+        MAX_COST_USD, lanza `BudgetExceeded` en vez de llamar al modelo; los aciertos de
+        caché siguen permitidos porque no cuestan nada.
+        """
         if not self.enabled:
             raise RuntimeError("LLM deshabilitado (LLM_PROVIDER=none)")
 
+        s = self.settings
+        tracer = get_tracer()
         key = self._cache_key(schema, system, user)
         path = self._cache_dir / f"{key}.json"
-        if self.settings.llm_cache and path.exists():
-            self.cache_hits += 1
-            return schema.model_validate_json(path.read_text(encoding="utf-8"))
+        with tracer.span(f"llm.{task or schema.__name__}", "llm", task=task) as span:
+            # Sin set_input: ese resumen truncaría también los prompts completos
+            span.input.update(
+                schema=schema.__name__, system=tracer.prompt(system), user=tracer.prompt(user)
+            )
 
-        self.calls += 1
-        log.info("LLM call #%d (%s)", self.calls, schema.__name__)
-        runnable = self._model.with_structured_output(schema, method="json_schema")
-        result = runnable.invoke([("system", system), ("human", user)])
+            if s.llm_cache and path.exists():
+                self.cache_hits += 1
+                result, usage = self._read_cache(schema, path)
+                tracer.record_usage(span, s.llm_provider, s.llm_model, *usage, cache_hit=True)
+                span.set_output(result=result.model_dump_json())
+                return result
 
-        if self.settings.llm_cache:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(result.model_dump_json(), encoding="utf-8")
-        return result
+            if tracer.budget_exceeded:
+                tracer.event(
+                    "budget_exceeded", spent_usd=tracer.total_cost_usd, limit=tracer.max_cost_usd
+                )
+                raise BudgetExceeded(
+                    f"Presupuesto agotado: USD {tracer.total_cost_usd:.4f} de {tracer.max_cost_usd}"
+                )
+
+            self.calls += 1
+            log.info("LLM call #%d (%s)", self.calls, task or schema.__name__)
+            runnable = self._model.with_structured_output(
+                schema, method="json_schema", include_raw=True
+            )
+            out = runnable.invoke([("system", system), ("human", user)])
+            usage = getattr(out["raw"], "usage_metadata", None) or {}
+            tokens = (usage.get("input_tokens", 0), usage.get("output_tokens", 0))
+            tracer.record_usage(span, s.llm_provider, s.llm_model, *tokens)
+            # Con include_raw=True los errores de parseo se devuelven en vez de lanzarse
+            result = out["parsed"]
+            if out.get("parsing_error") or result is None:
+                raise ValueError(f"Respuesta del LLM inválida: {out.get('parsing_error')}")
+            span.set_output(result=result.model_dump_json())
+
+            if s.llm_cache:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                entry = {CACHE_MARK: 1, "result": result.model_dump(mode="json"), "usage": tokens}
+                path.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+            return result
+
+    @staticmethod
+    def _read_cache(schema: type[T], path) -> tuple[T, tuple[int, int]]:
+        """Devuelve (respuesta, (tokens_in, tokens_out)). Las entradas anteriores a la
+        observabilidad solo tienen la respuesta: su uso queda en (0, 0)."""
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get(CACHE_MARK):
+            return schema.model_validate(data["result"]), tuple(data["usage"])
+        return schema.model_validate(data), (0, 0)
 
     def _cache_key(self, schema: type[BaseModel], system: str, user: str) -> str:
         s = self.settings

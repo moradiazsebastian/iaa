@@ -28,6 +28,7 @@ foco eval / repro / compare → métricas         evaluation/metrics.py
 | `api.py`, `api/index.py`, `vercel.json` | API HTTP para la app web y su despliegue en Vercel | [web.md](web.md) |
 | `config.py` | Configuración leída de `.env` | [config.md](config.md) |
 | `llm.py` | Acceso al LLM con salida estructurada y caché en disco | [llm.md](llm.md) |
+| `observability.py`, `trace_view.py` | Trazas paso a paso, costo, presupuesto y `foco trace` | [observability.md](observability.md) |
 | `prompts.py` | Textos de los prompts | [prompts.md](prompts.md) |
 | `schemas.py` | Modelos de datos y esquemas de respuesta del LLM | [schemas.md](schemas.md) |
 | `topic_models.py` | Métodos de tópicos intercambiables: KMeans, LDA, BERTopic | [topic_models.md](topic_models.md) |

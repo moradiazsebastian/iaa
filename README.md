@@ -41,6 +41,7 @@ foco run   --theme "<temática>" [opciones]   # análisis + reporte
 foco eval  --theme "<temática>" [opciones]   # análisis + métricas contra etiquetas manuales
 foco repro --theme "<temática>" [opciones]   # dos corridas sin caché: ¿cuánto difieren?
 foco compare --theme "<temática>" [opciones] # cada método de tópicos, con y sin LLM
+foco trace [corrida]                         # ejecución paso a paso: tiempos, tokens, costo
 foco make-sample                             # regenera el dataset sintético
 ```
 
@@ -196,6 +197,8 @@ src/foco_social/
   prompts.py        prompts del agente
   schemas.py        modelos de datos y esquemas de salida del LLM
   clustering.py     vectorización + KMeans
+  observability.py  trazas de cada corrida (spans, costo, presupuesto)
+  trace_view.py     árbol y resumen de una traza (foco trace)
   topic_models.py   métodos de tópicos intercambiables (KMeans, LDA, BERTopic)
   graph/            estado, nodos y armado del grafo LangGraph
   sources/          fuentes de datos (estática, replay)

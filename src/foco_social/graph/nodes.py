@@ -10,6 +10,7 @@ from foco_social.clustering import top_terms
 from foco_social.config import Settings
 from foco_social.graph.state import AgentState, PendingSplit
 from foco_social.llm import LLM
+from foco_social.observability import BudgetExceeded, get_tracer
 from foco_social.schemas import Assignments, SearchPlan, Topic, TopicLabels, Tweet
 from foco_social.sources import TweetSource
 from foco_social.topic_models import fit_presplit, fit_topics
@@ -21,9 +22,12 @@ def plan_keywords(theme: str, llm: LLM) -> list[str]:
     """La temática (partida por comas) más las keywords que proponga el LLM."""
     keywords = [k.strip().lower() for k in theme.split(",") if k.strip()]
     if llm.enabled:
-        keywords += llm.structured(
-            SearchPlan, prompts.PLAN_SYSTEM, prompts.plan_user(theme)
-        ).keywords
+        try:
+            keywords += llm.structured(
+                SearchPlan, prompts.PLAN_SYSTEM, prompts.plan_user(theme), task="plan_keywords"
+            ).keywords
+        except BudgetExceeded:
+            get_tracer().event("degraded", step="plan_keywords", fallback="solo la temática")
     return list(dict.fromkeys(keywords))
 
 
@@ -57,12 +61,18 @@ class Nodes:
         return {"keywords": keywords}
 
     def retrieve(self, state: AgentState) -> dict:
-        tweets = self.source.search(
-            state["keywords"],
-            since=state.get("since"),
-            until=state.get("until"),
-            limit=state.get("max_tweets", 2000),
-        )
+        limit = state.get("max_tweets", 2000)
+        with get_tracer().span("search", "retrieval", source=type(self.source).__name__) as span:
+            span.set_input(
+                keywords=", ".join(state["keywords"]),
+                since=str(state.get("since") or ""),
+                until=str(state.get("until") or ""),
+                limit=limit,
+            )
+            tweets = self.source.search(
+                state["keywords"], since=state.get("since"), until=state.get("until"), limit=limit
+            )
+            span.set_output(n_tweets=len(tweets), hit_limit=len(tweets) >= limit)
         log.info("Recuperados %d mensajes", len(tweets))
         if not tweets:
             raise ValueError(f"No se encontraron mensajes para las keywords {state['keywords']}")
@@ -77,9 +87,11 @@ class Nodes:
 
     def split_topic(self, state: AgentState) -> dict:
         """Divide el primer elemento de la cola en (sub)tópicos y los agrega al resultado."""
+        tracer = get_tracer()
         item, rest = state["queue"][0], state["queue"][1:]
         ids = item["tweet_ids"]
         if len(ids) < self.min_tweets_to_split:
+            tracer.event("not_split", reason="pocos mensajes", n_tweets=len(ids))
             return {"queue": rest}
 
         tweets = [state["tweets"][i] for i in ids]
@@ -87,11 +99,23 @@ class Nodes:
         k = state.get("n_topics") if item["level"] == 1 else state.get("n_subtopics")
 
         presplit = state.get("presplit", {})
-        if item["level"] > 1 and all(i in presplit for i in ids):
-            fit = fit_presplit(texts, [presplit[i] for i in ids], k, self.settings)
-        else:
-            fit = fit_topics(texts, k, self.settings)
+        use_presplit = item["level"] > 1 and all(i in presplit for i in ids)
+        method = "presplit" if use_presplit else self.settings.topic_model
+        with tracer.span(f"fit.{method}", "clustering", method=method) as span:
+            span.set_input(n_texts=len(texts), k=k if k is not None else "auto")
+            if use_presplit:
+                fit = fit_presplit(texts, [presplit[i] for i in ids], k, self.settings)
+            else:
+                fit = fit_topics(texts, k, self.settings)
+            if fit is not None:
+                _, sizes = np.unique(fit.labels, return_counts=True)
+                span.set_output(
+                    n_clusters=len(sizes),
+                    sizes=", ".join(str(s) for s in sorted(sizes, reverse=True)),
+                    zero_confidence=int((fit.confidence == 0).sum()),
+                )
         if fit is None or len(set(fit.labels.tolist())) < 2:
+            tracer.event("not_split", reason="sin estructura suficiente", n_tweets=len(ids))
             return {"queue": rest}
         if fit.sublabels is not None:
             presplit = {**presplit, **dict(zip(ids, fit.sublabels.tolist()))}
@@ -165,9 +189,16 @@ class Nodes:
                     "samples": [self._format(t) for t in self._sample(members, rng)],
                 }
             )
-        result = self.llm.structured(
-            TopicLabels, prompts.LABEL_SYSTEM, prompts.label_user(theme, item["name"], clusters)
-        )
+        try:
+            result = self.llm.structured(
+                TopicLabels,
+                prompts.LABEL_SYSTEM,
+                prompts.label_user(theme, item["name"], clusters),
+                task="label_topics",
+            )
+        except BudgetExceeded:
+            get_tracer().event("degraded", step="label_topics", fallback="términos TF-IDF")
+            return fallback
         names = dict(fallback)
         names.update(
             {t.cluster_id: (t.name, t.description) for t in result.topics if t.cluster_id in names}
@@ -188,10 +219,19 @@ class Nodes:
         """
         if not self.llm.enabled:
             return labels
+        tracer = get_tracer()
         threshold = max(np.quantile(confidence, self.ambiguous_quantile), 0.0)
         order = np.argsort(confidence, kind="stable")
-        ambiguous = [i for i in order if confidence[i] <= threshold]
-        ambiguous = ambiguous[: self.settings.max_llm_reassign]
+        candidates = [i for i in order if confidence[i] <= threshold]
+        cap = self.settings.max_llm_reassign
+        ambiguous = candidates[:cap]
+        if len(candidates) > cap:
+            tracer.event(
+                "max_llm_reassign_reached",
+                candidates=len(candidates),
+                reviewed=cap,
+                skipped=len(candidates) - cap,
+            )
         if not ambiguous:
             return labels
 
@@ -200,11 +240,21 @@ class Nodes:
         changed = 0
         for start in range(0, len(ambiguous), self.assign_batch_size):
             batch = ambiguous[start : start + self.assign_batch_size]
-            result = self.llm.structured(
-                Assignments,
-                prompts.ASSIGN_SYSTEM,
-                prompts.assign_user(topics, [texts[i] for i in batch]),
-            )
+            try:
+                result = self.llm.structured(
+                    Assignments,
+                    prompts.ASSIGN_SYSTEM,
+                    prompts.assign_user(topics, [texts[i] for i in batch]),
+                    task="reassign",
+                )
+            except BudgetExceeded:
+                tracer.event(
+                    "degraded",
+                    step="reassign",
+                    fallback="se conserva la asignación del clustering",
+                    skipped=len(ambiguous) - start,
+                )
+                break
             for a in result.assignments:
                 if 0 <= a.tweet_index < len(batch) and a.cluster_id in names:
                     i = batch[a.tweet_index]
