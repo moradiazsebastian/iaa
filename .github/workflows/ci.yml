@@ -13,6 +13,20 @@ jobs:
     strategy:
       matrix:
         python-version: ["3.10", "3.12"]
+    # Postgres real para los tests de la base (tests/test_db.py); en local corren con SQLite
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: foco
+          POSTGRES_PASSWORD: foco
+          POSTGRES_DB: foco
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U foco"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://foco:foco@localhost:5432/foco
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

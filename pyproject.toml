@@ -17,6 +17,10 @@ dependencies = [
     "scikit-learn>=1.4",
     "scipy>=1.11",
     "fastapi>=0.115",  # API de la app web (src/foco_social/api.py); la CLI no la usa
+    # Base de datos de la app web (src/foco_social/db/); la CLI no la usa
+    "sqlalchemy>=2.0",
+    "psycopg[binary]>=3.2",
+    "alembic>=1.13",
 ]
 
 [project.optional-dependencies]
