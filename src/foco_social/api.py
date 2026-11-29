@@ -25,7 +25,7 @@ from foco_social.config import Settings, available_models, get_settings
 from foco_social.db import DatabaseSink, RunStore, get_engine
 from foco_social.evaluation.metrics import evaluate
 from foco_social.runner import run_analysis
-from foco_social.schemas import Topic
+from foco_social.schemas import KeywordPlan, Topic
 from foco_social.sources import StaticSource
 from foco_social.trace_view import summarize_trace
 
@@ -87,6 +87,9 @@ class RunResponse(BaseModel):
     method: str
     llm: str | None = Field(description="Modelo usado, o None si se corrió sin LLM")
     keywords: list[str]
+    keyword_plan: KeywordPlan | None = Field(
+        None, description="De dónde salieron las keywords y cuántos mensajes trajo cada una"
+    )
     stats: dict = Field(description="seconds, n_tweets, llm_calls, llm_cache_hits")
     topics: list[Topic]
     assignments: list[TweetAssignment]
@@ -131,6 +134,9 @@ class RunList(BaseModel):
 
 class RunDetail(RunSummary):
     params: dict
+    keyword_plan: KeywordPlan | None = Field(
+        None, description="None en corridas anteriores a la migración 0004"
+    )
     stats: dict
     metrics: dict | None
     error: str | None
@@ -260,6 +266,7 @@ def create_run(req: RunRequest, user: CurrentUser) -> RunResponse:
         method=req.method,
         llm=settings.llm_model if settings.llm_provider != "none" else None,
         keywords=result.keywords,
+        keyword_plan=result.keyword_plan,
         stats=result.stats,
         topics=result.topics,
         assignments=frame.to_dict("records"),

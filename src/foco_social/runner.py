@@ -15,7 +15,7 @@ from foco_social.config import Settings
 from foco_social.graph import build_graph
 from foco_social.llm import LLM
 from foco_social.observability import Sink, Tracer, use_tracer
-from foco_social.schemas import Topic
+from foco_social.schemas import KeywordPlan, Topic
 from foco_social.sources import StaticSource, TweetSource
 
 log = logging.getLogger(__name__)
@@ -31,6 +31,7 @@ class AnalysisResult:
     assignments: dict[str, str]  # tweet_id -> path del tópico más específico
     texts: dict[str, str]
     stats: dict = field(default_factory=dict)
+    keyword_plan: KeywordPlan | None = None
 
     def topic_names(self) -> dict[str, str]:
         return {t.path: t.name for t in self.topics}
@@ -122,6 +123,7 @@ def run_analysis(
         topics=sorted(state["topics"], key=lambda t: [int(p) for p in t.path.split(".")]),
         assignments=state["assignments"],
         texts={i: t.text for i, t in state["tweets"].items()},
+        keyword_plan=state.get("keyword_plan"),
         stats={
             "run_id": tracer.run_id,
             "status": status,
@@ -141,6 +143,7 @@ def save_run(result: AnalysisResult, settings: Settings, run_dir: Path) -> Path:
     config = {
         "params": result.params,
         "keywords": result.keywords,
+        "keyword_plan": result.keyword_plan.model_dump() if result.keyword_plan else None,
         "stats": result.stats,
         "settings": settings.model_dump(mode="json"),
     }
@@ -158,7 +161,6 @@ def render_report(result: AnalysisResult) -> str:
         f"# Tópicos: {result.params['theme']}",
         "",
         f"- Mensajes analizados: {result.stats['n_tweets']}",
-        f"- Keywords: {', '.join(result.keywords)}",
         (
             f"- Tiempo: {result.stats['seconds']} s · llamadas al LLM: {result.stats['llm_calls']}"
             f" (caché: {result.stats['llm_cache_hits']})"
@@ -172,6 +174,11 @@ def render_report(result: AnalysisResult) -> str:
         "- Ejecución paso a paso: `foco trace` sobre esta carpeta",
         "",
     ]
+    if result.keyword_plan:
+        lines += render_keyword_plan(result.keyword_plan) + [""]
+    else:
+        lines += [f"Keywords: {', '.join(result.keywords)}", ""]
+    lines += ["## Tópicos", ""]
     for t in result.topics:
         indent = "  " * (t.level - 1)
         lines.append(
@@ -183,3 +190,44 @@ def render_report(result: AnalysisResult) -> str:
             text = " ".join(result.texts[tweet_id].split())
             lines.append(f"{indent}  > {text}")
     return "\n".join(lines) + "\n"
+
+
+SOURCE_LABELS = {
+    "user": "escritas por el usuario",
+    "theme": "solo la temática (sin LLM)",
+    "llm": "propuestas por el LLM",
+    "grounded": "propuestas por el LLM y ajustadas con un sondeo de los datos",
+}
+
+
+def render_keyword_plan(plan: KeywordPlan) -> list[str]:
+    """Sección del reporte: de dónde salieron las keywords y cuáles trajeron mensajes."""
+
+    def counted(keywords: list[str], counts: dict[str, int]) -> str:
+        return ", ".join(f"{k} ({counts[k]})" if k in counts else k for k in keywords)
+
+    lines = ["## Keywords", "", f"- Origen: {SOURCE_LABELS[plan.source]}"]
+    if plan.hits:
+        found = [k for k in plan.final if plan.hits.get(k)]
+        lines.append(
+            f"- Con resultados (mensajes recuperados con cada una): {counted(found, plan.hits)}"
+        )
+        empty = [k for k in plan.final if plan.hits.get(k) == 0]
+        if empty:
+            lines.append(f"- **Sin resultados:** {', '.join(empty)}")
+    else:
+        lines.append(f"- Búsqueda: {', '.join(plan.final)}")
+    if plan.source in ("llm", "grounded") and plan.n_probe is not None:
+        lines.append(
+            f"- Primera lista del LLM (mensajes en un sondeo de {plan.n_probe}): "
+            + counted(plan.proposed, plan.probe_hits)
+        )
+    if plan.discarded:
+        reasons = [
+            f"{k} (sin resultados)" if plan.probe_hits.get(k) == 0 else f"{k} (la quitó el LLM)"
+            for k in plan.discarded
+        ]
+        lines.append(f"- Descartadas: {', '.join(reasons)}")
+    if plan.added:
+        lines.append(f"- Agregadas a partir de los datos: {', '.join(plan.added)}")
+    return lines

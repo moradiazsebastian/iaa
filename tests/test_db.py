@@ -86,6 +86,8 @@ def test_run_lifecycle_with_trace(store, settings):
     assert [t["path"] for t in run["topics"]] == [t.path for t in result.topics]
     first = run["assignments"][0]
     assert first["topic"] != "(sin tópico)" and first["text"]
+    assert run["keyword_plan"]["source"] == "user"
+    assert run["keyword_plan"]["hits"] == result.keyword_plan.hits
 
     # El orden entre spans que empiezan en el mismo instante no está garantizado:
     # se verifica la estructura del árbol, no la posición
@@ -165,6 +167,9 @@ def test_api_saves_runs_and_serves_history_and_trace(client):
     assert len([t for t in detail["topics"] if t["level"] == 1]) == 3
     assert detail["metrics"]["topics"]["ari"] is not None
     assert len(detail["assignments"]) == detail["n_tweets"]
+    assert detail["keyword_plan"]["final"] == KEYWORDS
+    assert set(detail["keyword_plan"]["hits"]) == set(KEYWORDS)
+    assert resp.json()["keyword_plan"] == detail["keyword_plan"]
 
     trace = client.get("/api/runs/web-run-0001/trace").json()
     assert trace["summary"]["status"] == "succeeded"

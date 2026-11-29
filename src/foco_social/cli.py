@@ -210,7 +210,7 @@ def cmd_compare(args) -> None:
             since=args.since,
             until=args.until,
             grounded=base.keyword_grounding,
-        )
+        ).final
     )
     log.info("Keywords compartidas por todas las celdas: %s", keywords)
 

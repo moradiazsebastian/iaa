@@ -78,12 +78,25 @@ export interface EvaluationMetrics {
   subtopics?: ClusterMetrics | null;
 }
 
+/** De dónde salieron las keywords y cuántos mensajes trajo cada una (ver schemas.KeywordPlan). */
+export interface KeywordPlan {
+  source: "user" | "theme" | "llm" | "grounded";
+  proposed: string[];
+  probe_hits: Record<string, number>;
+  n_probe: number | null;
+  discarded: string[];
+  added: string[];
+  final: string[];
+  hits: Record<string, number>;
+}
+
 export interface AnalysisResult {
   run_id?: string;
   theme: string;
   method: string;
   llm: string | null;
   keywords: string[];
+  keyword_plan?: KeywordPlan | null;
   stats: RunStats;
   topics: Topic[];
   assignments: TweetAssignment[];
@@ -113,6 +126,8 @@ export interface RunList {
 
 export interface RunDetail extends RunSummary {
   params: Record<string, unknown>;
+  /** null en corridas anteriores a que se guardara el plan. */
+  keyword_plan: KeywordPlan | null;
   stats: Partial<RunStats>;
   metrics: EvaluationMetrics | null;
   error: string | null;

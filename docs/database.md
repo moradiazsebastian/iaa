@@ -73,7 +73,7 @@ descargar, y la base tiene texto de tweets y los emails del equipo.
 
 | Tabla | Clave | Contenido |
 |---|---|---|
-| `runs` | `id` | estado (`running`, `succeeded`, `degraded`, `failed`), temática, método, modelo, parámetros, keywords, `stats` (tiempo, tokens, costo), métricas, error, fechas, `user_id` |
+| `runs` | `id` | estado (`running`, `succeeded`, `degraded`, `failed`), temática, método, modelo, parámetros, keywords, `keyword_plan` (de dónde salieron y cuántos mensajes trajo cada una; migración `0004`), `stats` (tiempo, tokens, costo), métricas, error, fechas, `user_id` |
 | `topics` | `run_id`, `path` | nombre, descripción, nivel, cantidad de mensajes y proporciones |
 | `assignments` | `run_id`, `tweet_id` | tópico asignado y texto del mensaje |
 | `spans` | `run_id`, `id` | la traza: los mismos campos que `trace.jsonl` (ver [observability.md](observability.md)) |

@@ -128,6 +128,7 @@ function toAnalysisResult(run: RunDetailData): AnalysisResult {
     method: run.method,
     llm: run.llm,
     keywords: run.keywords,
+    keyword_plan: run.keyword_plan,
     stats: { seconds: 0, n_tweets: 0, llm_calls: 0, llm_cache_hits: 0, ...run.stats } as RunStats,
     topics: run.topics,
     assignments: run.assignments,
