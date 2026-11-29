@@ -7,7 +7,7 @@ from datetime import datetime
 import numpy as np
 
 from foco_social import prompts
-from foco_social.clustering import frequent_terms, top_terms
+from foco_social.clustering import SPANISH_STOPWORDS, frequent_terms, top_terms
 from foco_social.config import Settings
 from foco_social.graph.state import AgentState, PendingSplit
 from foco_social.llm import LLM
@@ -56,6 +56,20 @@ def plan_keywords(
     return list(dict.fromkeys(seeds + _ground_keywords(theme, keywords, llm, source, since, until)))
 
 
+def _phrase_words(keywords: list[str], min_len: int = 5) -> list[str]:
+    """Palabras sueltas de las keywords de varias palabras, sin stopwords ni números."""
+    words = []
+    for k in keywords:
+        parts = normalize(k).replace("_", " ").split()
+        if len(parts) > 1:
+            words += [
+                w
+                for w in parts
+                if len(w) >= min_len and not w.isdigit() and w not in SPANISH_STOPWORDS
+            ]
+    return words
+
+
 def _ground_keywords(
     theme: str,
     keywords: list[str],
@@ -66,9 +80,12 @@ def _ground_keywords(
 ) -> list[str]:
     """Busca con las keywords iniciales y le pide al LLM la lista final a partir de lo encontrado."""
     tracer = get_tracer()
+    # Los LLM grandes proponen frases precisas ("encuestas electorales") que casi nunca aparecen
+    # tal cual: el sondeo busca también sus palabras sueltas, para ver más del tema.
+    probe_terms = list(dict.fromkeys(keywords + _phrase_words(keywords)))
     with tracer.span("probe", "retrieval", source=type(source).__name__) as span:
-        span.set_input(keywords=", ".join(keywords), limit=PROBE_LIMIT)
-        tweets = source.search(keywords, since=since, until=until, limit=PROBE_LIMIT)
+        span.set_input(keywords=", ".join(probe_terms), limit=PROBE_LIMIT)
+        tweets = source.search(probe_terms, since=since, until=until, limit=PROBE_LIMIT)
         texts = [normalize(t.text) for t in tweets]
         hits = {k: sum(normalize(k).strip() in t for t in texts) for k in keywords}
         candidates = frequent_terms(

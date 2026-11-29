@@ -144,3 +144,12 @@ def test_invalid_refine_response_keeps_the_initial_keywords(settings):
     llm = Failing(settings, ["fraude", "voto"])
     keywords = plan_keywords("elecciones", llm, source=StaticSource(settings.data_path))
     assert keywords == ["elecciones", "fraude", "voto"]
+
+
+def test_probe_also_searches_the_words_of_each_phrase():
+    from foco_social.graph.nodes import _phrase_words
+
+    words = _phrase_words(
+        ["encuestas electorales", "voto", "campaña_2023", "#debate", "de la urna"]
+    )
+    assert words == ["encuestas", "electorales", "campana"]

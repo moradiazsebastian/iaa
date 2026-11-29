@@ -1,7 +1,8 @@
 # Documentación del código
 
 Guía de qué hace cada archivo Python del proyecto. Para instalar y ejecutar, ver el
-[README principal](../README.md). Hacia dónde va el proyecto: [roadmap.md](roadmap.md).
+[README principal](../README.md). Hacia dónde va el proyecto: [roadmap.md](roadmap.md). Pruebas realizadas y sus
+resultados: [bitacora.md](bitacora.md).
 
 ## Recorrido de una ejecución
 

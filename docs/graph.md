@@ -43,7 +43,9 @@ Si el usuario pasó `--keywords`, no hace nada. Si no, llama a `plan_keywords`, 
 keywords **a partir de los datos**:
 
 1. Parte la temática por comas y le pide al LLM una primera lista (tarea `plan_keywords`).
-2. **Sondeo:** busca con esa lista (hasta 500 mensajes, span `probe`). Cuenta cuántos mensajes
+2. **Sondeo:** busca con esa lista y con las palabras sueltas de sus frases (hasta 500 mensajes,
+   span `probe`). Las palabras sueltas importan porque los modelos grandes proponen frases
+   precisas ("encuestas electorales") que casi nunca aparecen tal cual. Cuenta cuántos mensajes
    trajo cada keyword y saca los 40 términos más frecuentes en esos mensajes
    (`frequent_terms` en `clustering.py`).
 3. Le pide al LLM la lista final (tarea `refine_keywords`, prompt `REFINE_SYSTEM`): conservar
@@ -56,10 +58,10 @@ bajos pasan a espacios (`buenos_aires` → `buenos aires`) y se quitan las keywo
 no trajeron ningún mensaje en el sondeo, aunque el LLM las haya conservado. La lista queda en
 30 keywords como máximo.
 
-Así el agente encuentra subtemas que el LLM no imaginó. En el dataset de ejemplo, con
-`qwen2.5:7b` y la temática "elecciones presidenciales", se recuperó el 70 % de los mensajes
-relevantes, contra el 40 % sin el ajuste (encuestas: de 26 a 73 de 80; debate: de 0 a 14 de 80),
-sin sumar mensajes de fútbol.
+Así el agente encuentra subtemas que el LLM no imaginó. En el dataset de ejemplo, con la
+temática "elecciones presidenciales", la parte de los mensajes relevantes recuperados pasó de
+8–11 % a 72–85 % con `gpt-oss-120b` (Groq), y de 40 % a 65 % con `qwen2.5:7b` (Ollama), sin
+sumar mensajes de fútbol. Detalle de cada prueba en [bitacora.md](bitacora.md).
 
 - Si el sondeo no trae mensajes, quedan las keywords de la primera lista (evento
   `not_grounded`).
