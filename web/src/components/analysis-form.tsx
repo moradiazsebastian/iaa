@@ -21,7 +21,8 @@ const providerLabels: Record<string, string> = {
 
 export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps) {
   const [theme, setTheme] = useState("Elecciones presidenciales");
-  const [keywords, setKeywords] = useState("debate, encuesta, fraude, voto, inflacion, candidato");
+  // Vacías: así la IA arma las keywords a partir de los datos (sondeo + ajuste)
+  const [keywords, setKeywords] = useState("");
   const [method, setMethod] = useState("kmeans");
   const [nTopics, setNTopics] = useState("4");
   const [nSubtopics, setNSubtopics] = useState("2");
@@ -30,13 +31,15 @@ export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps
   const [maxTweets, setMaxTweets] = useState("2000");
   const [since, setSince] = useState("");
   const [until, setUntil] = useState("");
-  const [useLlm, setUseLlm] = useState(false);
+  // null = el usuario no lo tocó: activado si hay un proveedor de IA disponible
+  const [llmChoice, setUseLlm] = useState<boolean | null>(null);
   const [model, setModel] = useState("");
   const [evaluate, setEvaluate] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
 
   const methods = options?.methods.length ? options.methods : fallbackMethods;
   const canUseLlm = options?.llm_available === true;
+  const useLlm = canUseLlm && (llmChoice ?? true);
   const models = options?.llm_models?.length
     ? options.llm_models
     : options?.llm_model
@@ -118,18 +121,22 @@ export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps
         </div>
 
         <div className="field-block">
-          <label htmlFor="keywords">Palabras clave</label>
+          <label htmlFor="keywords">
+            Palabras clave {useLlm && <span className="muted-note">opcional</span>}
+          </label>
           <textarea
             id="keywords"
             name="keywords"
             rows={3}
             value={keywords}
             onChange={(event) => setKeywords(event.target.value)}
-            placeholder="Separadas por coma: debate, encuesta, voto"
+            placeholder="Ej.: debate, encuesta, fraude, voto, inflación"
             aria-describedby="keywords-hint"
           />
           <p className="field-hint" id="keywords-hint">
-            Separalas con coma. La IA también puede sugerirlas.
+            {useLlm
+              ? "Si las dejás vacías, la IA las arma a partir de los mensajes. Si las escribís, se usan tal cual."
+              : "Separalas con coma. Sin IA, hace falta al menos una."}
           </p>
         </div>
 
