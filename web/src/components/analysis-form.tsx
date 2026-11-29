@@ -25,7 +25,8 @@ export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps
   const [method, setMethod] = useState("kmeans");
   const [nTopics, setNTopics] = useState("4");
   const [nSubtopics, setNSubtopics] = useState("2");
-  const [depth, setDepth] = useState("2");
+  // 1 nivel: con el plan gratuito de Groq, 2 niveles tarda ~4 min (cerca del corte de Vercel)
+  const [depth, setDepth] = useState("1");
   const [maxTweets, setMaxTweets] = useState("2000");
   const [since, setSince] = useState("");
   const [until, setUntil] = useState("");
