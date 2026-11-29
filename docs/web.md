@@ -128,6 +128,18 @@ El pedido acepta además `run_id` (8 a 64 letras, números, `-` o `_`): un id ge
 web para consultar la traza mientras la corrida avanza. La respuesta lo devuelve en `run_id`;
 si no se manda, la API genera uno.
 
+### Páginas
+
+| Ruta | Qué muestra |
+|---|---|
+| `/` | formulario y resultados del análisis. Mientras corre, muestra los pasos a medida que terminan; al terminar, enlaza al detalle guardado |
+| `/historial` | corridas del equipo (estado, autor, fecha, mensajes, costo), con filtro "Mis corridas" y paginado; se refresca sola si hay corridas en curso |
+| `/corridas/[id]` | una corrida guardada: temas, mensajes, calidad y **Ejecución** (la traza en cascada: cada paso con su duración, tokens y costo; se abre para ver entradas, salidas y prompts). Quien la ejecutó puede borrarla. Si está en curso o falló, muestra la ejecución hasta donde llegó |
+| `/login` | ingreso con Google |
+
+Todas comparten la barra lateral (`components/app-shell.tsx`). La traza se dibuja en
+`components/trace-view.tsx` a partir de `GET /api/runs/{id}/trace`.
+
 ### Login
 
 Con Supabase configurado, la web pide ingresar con Google y la API exige el token de la

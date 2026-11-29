@@ -69,7 +69,11 @@ function TopicRow({ topic, selectedPath, onSelectPath, depth }: TopicRowProps) {
       <button
         className={`topic-select${isSelected ? " is-selected" : ""}`}
         type="button"
-        style={{ marginLeft: `${Math.min(depth, 3) * 18}px` }}
+        // La sangría se descuenta del ancho: si no, los subtemas sobresalen de la tarjeta
+        style={{
+          marginLeft: `${Math.min(depth, 3) * 18}px`,
+          width: `calc(100% - ${Math.min(depth, 3) * 18}px)`,
+        }}
         onClick={() => onSelectPath(topic.path)}
         aria-pressed={isSelected}
         aria-label={`Filtrar mensajes por ${topic.name}, ${formatPercent(share)} del total`}

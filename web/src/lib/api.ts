@@ -1,5 +1,12 @@
 import { getBrowserSupabase } from "@/lib/supabase/client";
-import type { AnalysisOptions, AnalysisRequest, AnalysisResult } from "@/lib/types";
+import type {
+  AnalysisOptions,
+  AnalysisRequest,
+  AnalysisResult,
+  RunDetail,
+  RunList,
+  Trace,
+} from "@/lib/types";
 
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/+$/, "") ?? "";
 
@@ -53,6 +60,44 @@ export const createAnalysis = (request: AnalysisRequest) =>
     method: "POST",
     body: JSON.stringify(request),
   });
+
+/** Id de una corrida nueva: lo genera la web para seguir la traza mientras corre. */
+export function newRunId(): string {
+  return crypto.randomUUID().replaceAll("-", "");
+}
+
+// --- Historial (SWR usa la ruta como clave y como argumento) ------------------
+
+export const runsPath = (mine: boolean, offset: number, limit = 15) =>
+  `/api/runs?limit=${limit}&offset=${offset}${mine ? "&mine=true" : ""}`;
+
+export const fetchRuns = (path: string) => requestJson<RunList>(path);
+export const fetchRun = (path: string) => requestJson<RunDetail>(path);
+export const fetchTrace = (path: string) => requestJson<Trace>(path);
+
+export async function deleteRun(id: string): Promise<void> {
+  const response = await fetch(`${apiBaseUrl}/api/runs/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: await authHeaders(),
+  });
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    const detail =
+      payload && typeof payload === "object" && "detail" in payload
+        ? String(payload.detail)
+        : "No se pudo borrar la corrida.";
+    throw new ApiError(detail, response.status);
+  }
+}
+
+/** Mensaje para errores al leer el historial (el detalle de la API ya está en español). */
+export function historyErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 401) return "Tu sesión venció. Recargá la página para volver a ingresar.";
+    return error.message;
+  }
+  return "No pudimos conectar con la API. Revisá el servicio e intentá de nuevo.";
+}
 
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
