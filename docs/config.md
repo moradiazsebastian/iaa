@@ -21,6 +21,7 @@ modelo o dataset sin afectar a los demás. `.env.example` es la plantilla versio
 | `topic_model` | `kmeans` | `kmeans`, `lda` o `bertopic` (ver [topic_models.md](topic_models.md)) |
 | `embeddings` | `tfidf` | `tfidf` o `sentence-transformers`; solo para `kmeans` |
 | `max_llm_reassign` | `120` | máximo de mensajes dudosos u outliers que reclasifica el LLM por nivel |
+| `keyword_grounding` | `true` | keywords basadas en los datos: el LLM ajusta su primera lista con una búsqueda de sondeo (una llamada más). `false` = solo la primera lista |
 | `trace_full_prompts` | `False` | guardar los prompts completos en la traza (por defecto, truncados) |
 | `max_cost_usd` | `None` | presupuesto por corrida en USD; al alcanzarlo, la corrida sigue sin LLM ([observability.md](observability.md)) |
 | `llm_prices` | `{}` | precios por modelo en USD por millón de tokens, `{"modelo": [entrada, salida]}`; se suman a los de `observability.py` |

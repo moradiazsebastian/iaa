@@ -20,6 +20,7 @@ from foco_social.observability import BudgetExceeded, get_tracer
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 CACHE_MARK = "_foco_cache_v2"  # entradas de caché que guardan también el uso de tokens
+OLLAMA_NUM_PREDICT = 2048  # tope de tokens de salida con Ollama (sobra para cualquier tarea)
 
 
 class LLM:
@@ -40,7 +41,11 @@ class LLM:
                 kwargs["effort"] = s.llm_effort
         elif s.llm_provider == "ollama":
             # Los modelos locales sí aceptan temperatura 0 y semilla
-            kwargs.update(temperature=0, seed=s.seed, num_ctx=s.llm_num_ctx)
+            # num_predict: un modelo chico con salida estructurada puede repetir elementos de
+            # una lista sin cerrar el JSON y generar durante minutos; el tope lo corta.
+            kwargs.update(
+                temperature=0, seed=s.seed, num_ctx=s.llm_num_ctx, num_predict=OLLAMA_NUM_PREDICT
+            )
         if s.llm_base_url:
             kwargs["base_url"] = s.llm_base_url
         return init_chat_model(s.llm_model, model_provider=s.llm_provider, **kwargs)

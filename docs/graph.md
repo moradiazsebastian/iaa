@@ -39,10 +39,36 @@ Los parámetros del constructor ajustan el comportamiento:
 El tope de mensajes que revisa el LLM por nivel es `MAX_LLM_REASSIGN` (configuración).
 
 ### `plan_queries`
-Si el usuario pasó `--keywords`, no hace nada. Si no, llama a `plan_keywords(theme, llm)`:
-parte la temática por comas y le pide al LLM más keywords (`SearchPlan`). Sin LLM, usa solo la
-temática. `plan_keywords` es una función suelta para que `foco compare` calcule las keywords
-una sola vez y las comparta entre todas las celdas.
+Si el usuario pasó `--keywords`, no hace nada. Si no, llama a `plan_keywords`, que arma las
+keywords **a partir de los datos**:
+
+1. Parte la temática por comas y le pide al LLM una primera lista (tarea `plan_keywords`).
+2. **Sondeo:** busca con esa lista (hasta 500 mensajes, span `probe`). Cuenta cuántos mensajes
+   trajo cada keyword y saca los 40 términos más frecuentes en esos mensajes
+   (`frequent_terms` en `clustering.py`).
+3. Le pide al LLM la lista final (tarea `refine_keywords`, prompt `REFINE_SYSTEM`): conservar
+   las keywords que trajeron mensajes del tema, descartar las que no trajeron nada y sumar
+   términos frecuentes que cubran subtemas que faltaban. El evento `keywords_refined` dice qué
+   se agregó y qué se quitó.
+
+Antes de usar la lista final se limpian dos errores comunes de los modelos chicos: los guiones
+bajos pasan a espacios (`buenos_aires` → `buenos aires`) y se quitan las keywords iniciales que
+no trajeron ningún mensaje en el sondeo, aunque el LLM las haya conservado. La lista queda en
+30 keywords como máximo.
+
+Así el agente encuentra subtemas que el LLM no imaginó. En el dataset de ejemplo, con
+`qwen2.5:7b` y la temática "elecciones presidenciales", se recuperó el 70 % de los mensajes
+relevantes, contra el 40 % sin el ajuste (encuestas: de 26 a 73 de 80; debate: de 0 a 14 de 80),
+sin sumar mensajes de fútbol.
+
+- Si el sondeo no trae mensajes, quedan las keywords de la primera lista (evento
+  `not_grounded`).
+- Con `KEYWORD_GROUNDING=false`, se usa solo la primera lista, como antes (una llamada menos
+  al LLM).
+- Sin LLM, usa solo la temática.
+
+`plan_keywords` es una función suelta para que `foco compare` calcule las keywords una sola vez
+y las comparta entre todas las celdas.
 
 ### `retrieve`
 Llama a `source.search()`. Pone a todos los mensajes en la cola como un único elemento raíz.

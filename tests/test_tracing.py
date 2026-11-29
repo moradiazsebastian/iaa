@@ -88,7 +88,11 @@ def test_full_run_builds_a_connected_tree(settings):
     assert [s["name"] for s in roots] == ["run"]
     names = {s["name"] for s in spans}
     assert {"plan_queries", "retrieve", "search", "split_topic[raíz]", "fit.kmeans"} <= names
-    assert {"llm.plan_keywords", "llm.label_topics", "llm.reassign"} <= names
+    assert {"llm.plan_keywords", "probe", "llm.refine_keywords"} <= names
+    assert {"llm.label_topics", "llm.reassign"} <= names
+    probe = next(s for s in spans if s["name"] == "probe")
+    assert index[probe["parent_id"]]["name"] == "plan_queries"
+    assert probe["output"]["n_tweets"] > 0 and probe["output"]["candidates"]
 
     # Cada llamada al LLM cuelga de un nodo del grafo, aunque LangGraph use otros hilos
     for s in spans:

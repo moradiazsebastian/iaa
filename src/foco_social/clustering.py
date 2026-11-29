@@ -9,7 +9,7 @@ from functools import lru_cache
 import numpy as np
 from sklearn.cluster import KMeans
 from sklearn.decomposition import TruncatedSVD
-from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer, strip_accents_unicode
 from sklearn.metrics import silhouette_score
 from sklearn.preprocessing import normalize
 
@@ -109,6 +109,53 @@ def assignment_margin(X: np.ndarray, centroids: np.ndarray) -> np.ndarray:
         return np.ones(X.shape[0])
     sims = np.sort(X @ centroids.T, axis=1)
     return sims[:, -1] - sims[:, -2]
+
+
+def frequent_terms(
+    texts: list[str], exclude: list[str] = (), n_terms: int = 40, min_df: int = 2
+) -> list[tuple[str, int]]:
+    """Términos (palabras y pares de palabras) en más mensajes, con su cantidad de mensajes.
+
+    Sirve para proponer keywords a partir de lo que de verdad se escribe. Omite stopwords,
+    números y los términos ya cubiertos por `exclude` (que contienen alguna keyword).
+    """
+    if len(texts) < min_df:
+        return []
+    vectorizer = CountVectorizer(
+        strip_accents="unicode",
+        lowercase=True,
+        stop_words=SPANISH_STOPWORDS,
+        ngram_range=(1, 2),
+        binary=True,
+        min_df=min_df,
+        token_pattern=r"(?u)#?\b\w\w+\b",
+    )
+    try:
+        X = vectorizer.fit_transform(texts)
+    except ValueError:  # ningún término alcanza min_df
+        return []
+    vocab = vectorizer.get_feature_names_out()
+    counts = np.asarray(X.sum(axis=0)).ravel()
+    covered = [strip_accents_unicode(k.lower()).strip() for k in exclude if k.strip()]
+    count = dict(zip(vocab.tolist(), counts.tolist()))
+    # Una palabra que solo aparece dentro de un mismo par ("julian" en "julian paredes") no
+    # aporta nada que el par no diga: queda el par.
+    redundant = {
+        word
+        for term, n in count.items()
+        if " " in term and not any(k in term for k in covered)
+        for word in term.split()
+        if count.get(word) == n
+    }
+    terms = []
+    for i in np.lexsort((vocab, -counts)):
+        term = str(vocab[i])
+        if term in redundant or term.replace(" ", "").isdigit() or any(k in term for k in covered):
+            continue
+        terms.append((term, int(counts[i])))
+        if len(terms) == n_terms:
+            break
+    return terms
 
 
 def top_terms(texts: list[str], labels: np.ndarray, n_terms: int = 5) -> dict[int, list[str]]:
