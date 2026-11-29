@@ -35,6 +35,40 @@ no al desplegar: varias funciones arrancando a la vez podrían intentar migrar e
 Si la base todavía no tiene las tablas, el análisis desde la web funciona igual, pero no se
 guarda; los endpoints de historial responden 503 con el aviso de correr `foco db upgrade`.
 
+## Base activa y respaldos (GitHub Actions)
+
+| Workflow | Cuándo | Qué hace |
+|---|---|---|
+| `supabase-keepalive.yml` | lunes y jueves, 12:00 UTC | una consulta liviana, para que el plan gratuito de Supabase no pause la base por inactividad (se pausa tras 1 semana sin uso) |
+| `supabase-backup.yml` | domingos, 06:00 UTC | `pg_dump` de las tablas de Foco Social (esquema `public`), comprimido y **cifrado**, guardado como artefacto del workflow durante 30 días |
+
+Los dos se pueden correr a mano: GitHub → Actions → el workflow → *Run workflow*.
+
+**Secretos del repositorio** (Settings → Secrets and variables → Actions):
+
+| Secreto | Valor |
+|---|---|
+| `SUPABASE_DB_URL` | la misma URL de conexión que `DATABASE_URL` |
+| `BACKUP_PASSPHRASE` | contraseña para cifrar los respaldos. **Guardarla también fuera de GitHub** (p. ej. un gestor de contraseñas): GitHub no deja leer un secreto, y sin ella el respaldo no se puede abrir |
+
+El respaldo se cifra porque el repositorio es público: los artefactos de Actions se pueden
+descargar, y la base tiene texto de tweets y los emails del equipo.
+
+### Restaurar un respaldo
+
+1. GitHub → Actions → *Respaldo de la base* → la ejecución → descargar el artefacto
+   `respaldo-foco-social` y descomprimir el `.zip`.
+2. Descifrar y descomprimir (en Windows, desde Git Bash, que trae `gpg`):
+   ```bash
+   gpg --batch --pinentry-mode loopback --passphrase "<BACKUP_PASSPHRASE>" \
+       -d foco-social-AAAAMMDD-HHMM.sql.gz.gpg | gunzip > respaldo.sql
+   ```
+3. Cargarlo en una base **vacía** (o después de borrar las tablas), con la URL en modo sesión
+   (puerto `5432` del pooler) y `psql` 17 o más nuevo:
+   ```bash
+   psql "postgresql://...pooler.supabase.com:5432/postgres?sslmode=require" -f respaldo.sql
+   ```
+
 ## Tablas
 
 | Tabla | Clave | Contenido |
