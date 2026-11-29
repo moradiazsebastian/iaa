@@ -59,6 +59,9 @@ class RunStore:
                 .values(
                     status=result.stats.get("status", "succeeded"),
                     keywords=result.keywords,
+                    keyword_plan=(
+                        result.keyword_plan.model_dump() if result.keyword_plan else None
+                    ),
                     stats=result.stats,
                     metrics=metrics,
                     finished_at=_now(),
@@ -138,6 +141,7 @@ class RunStore:
             return {
                 **_run_summary(run),
                 "params": run.params,
+                "keyword_plan": run.keyword_plan,
                 "stats": run.stats,
                 "metrics": run.metrics,
                 "error": run.error,

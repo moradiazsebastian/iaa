@@ -6,6 +6,7 @@ import Link from "next/link";
 import type { AnalysisResult } from "@/lib/types";
 import { formatNumber, formatSeconds } from "@/lib/format";
 import { AssignmentTable } from "@/components/assignment-table";
+import { KeywordPlanView } from "@/components/keyword-plan";
 import { MetricsPanel } from "@/components/metrics-panel";
 import { LiveSteps, TraceView } from "@/components/trace-view";
 import { TopicTree } from "@/components/topic-tree";
@@ -95,12 +96,7 @@ export function ResultsPanel({
             <StatCard icon={<Clock3 aria-hidden="true" />} label="Tiempo" value={formatSeconds(result.stats.seconds)} />
           </div>
 
-          {result.keywords.length > 0 && (
-            <div className="keyword-row">
-              <span>ESCUCHA</span>
-              <div>{result.keywords.map((keyword) => <span className="keyword-pill" key={keyword}>{keyword}</span>)}</div>
-            </div>
-          )}
+          <KeywordPlanView keywords={result.keywords} plan={result.keyword_plan} />
 
           <div className="result-tabs" role="tablist" aria-label="Secciones de resultados">
             <button type="button" role="tab" aria-selected={activeView === "topics"} aria-controls="result-view" onClick={() => onChangeView("topics")}>Temas</button>

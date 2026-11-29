@@ -28,6 +28,7 @@ class Run(Base):
     llm_model: Mapped[str | None] = mapped_column(String(100))
     params: Mapped[dict] = mapped_column(JsonType)
     keywords: Mapped[list] = mapped_column(JsonType, default=list)
+    keyword_plan: Mapped[dict | None] = mapped_column(JsonType)  # ver schemas.KeywordPlan
     stats: Mapped[dict] = mapped_column(JsonType, default=dict)
     metrics: Mapped[dict | None] = mapped_column(JsonType)
     error: Mapped[str | None] = mapped_column(Text)

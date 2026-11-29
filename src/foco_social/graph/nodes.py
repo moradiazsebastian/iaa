@@ -12,7 +12,14 @@ from foco_social.config import Settings
 from foco_social.graph.state import AgentState, PendingSplit
 from foco_social.llm import LLM
 from foco_social.observability import BudgetExceeded, get_tracer
-from foco_social.schemas import Assignments, SearchPlan, Topic, TopicLabels, Tweet
+from foco_social.schemas import (
+    Assignments,
+    KeywordPlan,
+    SearchPlan,
+    Topic,
+    TopicLabels,
+    Tweet,
+)
 from foco_social.sources import TweetSource
 from foco_social.sources.static import normalize
 from foco_social.topic_models import fit_presplit, fit_topics
@@ -33,27 +40,43 @@ def plan_keywords(
     since: datetime | None = None,
     until: datetime | None = None,
     grounded: bool = True,
-) -> list[str]:
+) -> KeywordPlan:
     """La temática (partida por comas) más las keywords que proponga el LLM.
 
     Con `source` y `grounded`, las keywords se basan en los datos: el LLM propone una primera
     lista, se busca con ella, y el LLM arma la lista final viendo cuántos mensajes trajo cada
-    keyword y qué términos aparecen en esos mensajes.
+    keyword y qué términos aparecen en esos mensajes. El plan devuelto registra cada paso.
     """
-    seeds = [k.strip().lower() for k in theme.split(",") if k.strip()]
+    seeds = list(dict.fromkeys(k.strip().lower() for k in theme.split(",") if k.strip()))
+    theme_only = KeywordPlan(source="theme", proposed=seeds, final=seeds)
     if not llm.enabled:
-        return list(dict.fromkeys(seeds))
+        return theme_only
     try:
         initial = llm.structured(
             SearchPlan, prompts.PLAN_SYSTEM, prompts.plan_user(theme), task="plan_keywords"
         ).keywords
     except BudgetExceeded:
         get_tracer().event("degraded", step="plan_keywords", fallback="solo la temática")
-        return list(dict.fromkeys(seeds))
+        return theme_only
     keywords = list(dict.fromkeys(seeds + initial))
+    plan = KeywordPlan(source="llm", proposed=keywords, final=keywords)
     if source is None or not grounded:
-        return keywords
-    return list(dict.fromkeys(seeds + _ground_keywords(theme, keywords, llm, source, since, until)))
+        return plan
+    plan = _ground_keywords(theme, plan, llm, source, since, until)
+    final = list(dict.fromkeys(seeds + plan.final))
+    return plan.model_copy(
+        update={
+            "final": final,
+            "discarded": [k for k in keywords if k not in final],
+            "added": [k for k in final if k not in keywords],
+        }
+    )
+
+
+def count_hits(keywords: list[str], tweets: list[Tweet]) -> dict[str, int]:
+    """Cuántos mensajes contienen cada keyword (mismo criterio que la búsqueda)."""
+    texts = [normalize(t.text) for t in tweets]
+    return {k: sum(normalize(k).strip() in t for t in texts) for k in keywords}
 
 
 def _phrase_words(keywords: list[str], min_len: int = 5) -> list[str]:
@@ -72,22 +95,26 @@ def _phrase_words(keywords: list[str], min_len: int = 5) -> list[str]:
 
 def _ground_keywords(
     theme: str,
-    keywords: list[str],
+    plan: KeywordPlan,
     llm: LLM,
     source: TweetSource,
     since: datetime | None,
     until: datetime | None,
-) -> list[str]:
-    """Busca con las keywords iniciales y le pide al LLM la lista final a partir de lo encontrado."""
+) -> KeywordPlan:
+    """Busca con las keywords iniciales y le pide al LLM la lista final a partir de lo encontrado.
+
+    Si el ajuste no es posible, devuelve el plan con las keywords iniciales (y los datos del
+    sondeo, si llegó a hacerse).
+    """
     tracer = get_tracer()
+    keywords = plan.proposed
     # Los LLM grandes proponen frases precisas ("encuestas electorales") que casi nunca aparecen
     # tal cual: el sondeo busca también sus palabras sueltas, para ver más del tema.
     probe_terms = list(dict.fromkeys(keywords + _phrase_words(keywords)))
     with tracer.span("probe", "retrieval", source=type(source).__name__) as span:
         span.set_input(keywords=", ".join(probe_terms), limit=PROBE_LIMIT)
         tweets = source.search(probe_terms, since=since, until=until, limit=PROBE_LIMIT)
-        texts = [normalize(t.text) for t in tweets]
-        hits = {k: sum(normalize(k).strip() in t for t in texts) for k in keywords}
+        hits = count_hits(keywords, tweets)
         candidates = frequent_terms(
             [t.text for t in tweets], exclude=keywords, n_terms=PROBE_CANDIDATES
         )
@@ -96,9 +123,10 @@ def _ground_keywords(
             no_hits=", ".join(k for k, n in hits.items() if n == 0),
             candidates=", ".join(t for t, _ in candidates),
         )
+    plan = plan.model_copy(update={"probe_hits": hits, "n_probe": len(tweets)})
     if not tweets or not candidates:
         tracer.event("not_grounded", reason="la búsqueda inicial no trajo mensajes suficientes")
-        return keywords
+        return plan
 
     samples = [Nodes._format(t) for t in tweets[:PROBE_SAMPLES]]
     try:
@@ -110,11 +138,11 @@ def _ground_keywords(
         ).keywords
     except BudgetExceeded:
         tracer.event("degraded", step="refine_keywords", fallback="keywords iniciales")
-        return keywords
+        return plan
     except ValueError as e:  # respuesta inválida: el ajuste es opcional, no corta la corrida
         log.warning("No se pudieron ajustar las keywords: %s", e)
         tracer.event("not_grounded", reason="respuesta inválida del LLM al ajustar")
-        return keywords
+        return plan
 
     # Los modelos chicos a veces escriben frases con guiones bajos ("buenos_aires"), que no
     # aparecen así en los mensajes. Y una keyword inicial que no trajo nada en el sondeo no va
@@ -126,13 +154,13 @@ def _ground_keywords(
     final = [k for k in dict.fromkeys(map(clean, final)) if k and k not in no_hits]
     final = final[:MAX_KEYWORDS]
     if not final:
-        return keywords
+        return plan
     tracer.event(
         "keywords_refined",
         added=", ".join(k for k in final if k not in keywords),
         dropped=", ".join(k for k in keywords if k not in final),
     )
-    return final
+    return plan.model_copy(update={"source": "grounded", "final": final})
 
 
 class Nodes:
@@ -159,17 +187,18 @@ class Nodes:
     def plan_queries(self, state: AgentState) -> dict:
         """Expande la temática en keywords de búsqueda (salvo que el usuario las haya dado)."""
         if state.get("keywords"):
-            return {}
-        keywords = plan_keywords(
-            state["theme"],
-            self.llm,
-            source=self.source,
-            since=state.get("since"),
-            until=state.get("until"),
-            grounded=self.settings.keyword_grounding,
-        )
-        log.info("Keywords: %s", keywords)
-        return {"keywords": keywords}
+            plan = KeywordPlan(source="user", final=state["keywords"])
+        else:
+            plan = plan_keywords(
+                state["theme"],
+                self.llm,
+                source=self.source,
+                since=state.get("since"),
+                until=state.get("until"),
+                grounded=self.settings.keyword_grounding,
+            )
+        log.info("Keywords: %s", plan.final)
+        return {"keywords": plan.final, "keyword_plan": plan}
 
     def retrieve(self, state: AgentState) -> dict:
         limit = state.get("max_tweets", 2000)
@@ -188,7 +217,10 @@ class Nodes:
         if not tweets:
             raise ValueError(f"No se encontraron mensajes para las keywords {state['keywords']}")
         ids = [t.id for t in tweets]
+        plan = state.get("keyword_plan") or KeywordPlan(source="user", final=state["keywords"])
         return {
+            # Qué keywords trajeron mensajes y cuáles no: se muestra en el reporte y en la web
+            "keyword_plan": plan.model_copy(update={"hits": count_hits(state["keywords"], tweets)}),
             "tweets": {t.id: t for t in tweets},
             "queue": [PendingSplit(path="", name=None, tweet_ids=ids, level=1)],
             "topics": [],

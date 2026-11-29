@@ -189,6 +189,30 @@ a { color: inherit; text-decoration: none; }
 .keyword-row > span { padding-top: 4px; color: #929d95; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
 .keyword-row > div { display: flex; flex-wrap: wrap; gap: 5px; }
 .keyword-pill { padding: 4px 7px; border: 1px solid #e7ebe2; border-radius: 999px; background: #fbfcf9; color: #66756a; font-size: 9px; }
+
+/* Plan de keywords: con qué se buscó y qué trajo cada una */
+.keyword-plan { display: grid; gap: 8px; padding: 2px 0 15px; }
+.keyword-plan-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.keyword-plan-kicker { color: #929d95; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+.keyword-plan-source { color: var(--muted); font-size: 11px; }
+.keyword-plan-warning { padding: 2px 7px; border-radius: 999px; background: #f7e7e1; color: var(--rust); font-size: 10px; font-weight: 700; }
+.keyword-legend { display: inline-flex; align-items: center; gap: 4px; color: #929d95; font-size: 10px; }
+.keyword-legend i { width: 9px; height: 9px; border: 1px solid var(--lime-strong); border-radius: 999px; background: #f6fbe4; }
+.keyword-pills { display: flex; flex-wrap: wrap; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.keyword-pills .keyword-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; }
+.keyword-count { padding: 0 5px; border-radius: 999px; background: var(--soft-green); color: var(--ink); font-size: 9px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.keyword-pill.is-added { border-color: var(--lime-strong); background: #f6fbe4; color: var(--ink); }
+.keyword-pill.is-empty { border-color: #ecc9bd; background: #fdf5f2; color: var(--rust); }
+.keyword-pill.is-empty .keyword-count { background: #f7e1d9; color: var(--rust); }
+.keyword-pill.is-discarded { border-style: dashed; color: var(--muted); }
+.keyword-pill.is-discarded s { text-decoration-color: #b9c0b6; }
+.keyword-reason { color: #929d95; font-size: 9px; }
+.keyword-plan-details { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.keyword-plan-details summary { width: fit-content; color: var(--ink); font-weight: 700; cursor: pointer; }
+.keyword-plan-details > * + * { margin-top: 8px; }
+.keyword-plan-details strong { color: var(--ink); }
+.keyword-plan-details .keyword-pills { margin-top: 5px; }
+.keyword-plan-note { overflow-wrap: anywhere; }
 .result-tabs { display: flex; gap: 17px; border-bottom: 1px solid #e8ece5; }
 .result-tabs button { position: relative; display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 2px; border: 0; background: transparent; color: #829087; font-size: 10px; cursor: pointer; }
 .result-tabs button::after { position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; background: transparent; content: ""; }

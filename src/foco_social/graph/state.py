@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import TypedDict
 
-from foco_social.schemas import Topic, Tweet
+from foco_social.schemas import KeywordPlan, Topic, Tweet
 
 
 class PendingSplit(TypedDict):
@@ -23,6 +23,7 @@ class AgentState(TypedDict, total=False):
     until: datetime | None
 
     # Construido por el agente
+    keyword_plan: KeywordPlan  # de dónde salieron las keywords y cuántos mensajes trajo cada una
     tweets: dict[str, Tweet]
     queue: list[PendingSplit]
     topics: list[Topic]

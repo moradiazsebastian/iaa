@@ -105,6 +105,16 @@ Respuesta:
   "method": "kmeans",
   "llm": "claude-opus-5-5",
   "keywords": ["elecciones", "debate", "..."],
+  "keyword_plan": {
+    "source": "grounded",
+    "proposed": ["elecciones", "debate", "sufragio"],
+    "probe_hits": {"elecciones": 40, "debate": 80, "sufragio": 0},
+    "n_probe": 271,
+    "discarded": ["sufragio"],
+    "added": ["julian paredes"],
+    "final": ["elecciones", "debate", "julian paredes"],
+    "hits": {"elecciones": 40, "debate": 80, "julian paredes": 54}
+  },
   "stats": {"seconds": 24.1, "n_tweets": 289, "llm_calls": 11, "llm_cache_hits": 0},
   "topics": [
     {

@@ -60,6 +60,10 @@ def describe_update(state: AgentState, update: dict) -> dict[str, Any]:
             changes["assignments_changed"] = sum(before.get(k) != v for k, v in new.items())
         elif key == "topics":
             changes["topics_added"] = len(new) - len(old or [])
+        elif key == "keyword_plan":
+            changes["keyword_source"] = new.source
+            if new.hits:
+                changes["keywords_without_hits"] = sum(n == 0 for n in new.hits.values())
         elif isinstance(new, list | dict):
             changes[key] = f"{len(old or [])} → {len(new)}"
         else:
