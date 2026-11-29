@@ -282,7 +282,11 @@ export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps
           <span>{isRunning ? "Analizando conversación…" : "Iniciar análisis"}</span>
           {isRunning ? <span className="button-spinner" aria-hidden="true" /> : <ArrowRight aria-hidden="true" />}
         </button>
-        <p className="privacy-note">Los resultados se mantienen en esta sesión; no se guarda un historial.</p>
+        <p className="privacy-note">
+          {options?.history_available
+            ? "Cada análisis queda guardado en el historial del equipo."
+            : "Los resultados se mantienen en esta sesión; no se guarda un historial."}
+        </p>
       </form>
     </section>
   );
