@@ -162,14 +162,15 @@ export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps
           <Sparkles className="llm-sparkle" aria-hidden="true" />
         </label>
 
-        {canUseLlm && models.length > 1 && (
+        {/* Solo con "Refinar con IA" activado (useLlm ya implica que hay un proveedor) */}
+        {useLlm && models.length > 1 && (
           <div className="field-block">
             <label htmlFor="model">Modelo de IA</label>
             <select
               id="model"
               value={selectedModel}
               onChange={(event) => setModel(event.target.value)}
-              disabled={!useLlm || isRunning}
+              disabled={isRunning}
             >
               {models.map((option) => (
                 <option key={option.id} value={option.id}>
@@ -177,9 +178,7 @@ export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps
                 </option>
               ))}
             </select>
-            <p className="field-hint">
-              {useLlm ? `Servido por ${providerName}.` : "Activá “Refinar con IA” para elegirlo."}
-            </p>
+            <p className="field-hint">Servido por {providerName}.</p>
           </div>
         )}
 
