@@ -124,6 +124,21 @@ Respuesta:
 `topics` es una lista plana ordenada por `path`. El árbol se arma con el `path`: `1.2` es
 hijo de `1`. `metrics` es `null` si el dataset no tiene etiquetas o si `evaluate` es `false`.
 
+El pedido acepta además `run_id` (8 a 64 letras, números, `-` o `_`): un id generado por la
+web para consultar la traza mientras la corrida avanza. La respuesta lo devuelve en `run_id`;
+si no se manda, la API genera uno.
+
+### Historial (requiere base de datos; ver [database.md](database.md))
+
+| Endpoint | Devuelve |
+|---|---|
+| `GET /api/runs?limit=20&offset=0` | `{"runs": [...], "total": n}`, la más reciente primero. Cada corrida: `id`, `status`, `theme`, `method`, `llm`, `keywords`, `created_at`, `finished_at`, `n_tweets`, `cost_usd` |
+| `GET /api/runs/{id}` | lo anterior más `params`, `stats`, `metrics`, `error`, `topics` y `assignments` (mismo formato que la respuesta de `POST /api/runs`) |
+| `GET /api/runs/{id}/trace` | `{"summary": {...}, "spans": [...]}`: estado, duración, tokens, costo, eventos y errores, más cada paso. Mientras la corrida está en curso trae los pasos terminados |
+
+`status` es `running`, `succeeded`, `degraded` (se agotó `MAX_COST_USD`) o `failed`.
+`/api/options` informa `history_available`.
+
 Errores (cuerpo `{"detail": "mensaje"}`):
 
 | Código | Cuándo |
@@ -131,7 +146,9 @@ Errores (cuerpo `{"detail": "mensaje"}`):
 | 422 | pedido inválido (p. ej. `depth` fuera de rango) |
 | 404 | ningún mensaje coincide con las keywords |
 | 400 | método no instalado (BERTopic en Vercel) |
-| 503 | `use_llm: true` pero no hay LLM configurado |
+| 503 | `use_llm: true` pero no hay LLM configurado; o el historial sin base de datos (o sin migrar) |
+| 409 | ya existe una corrida con ese `run_id` |
+| 502 | el LLM devolvió una respuesta que no respeta el esquema |
 
 Una corrida con LLM tarda entre segundos y un par de minutos: la interfaz tiene que mostrar
 un estado de carga.

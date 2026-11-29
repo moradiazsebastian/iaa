@@ -15,7 +15,9 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import SQLAlchemyError
 
 from foco_social import __version__
 from foco_social.config import Settings, get_settings
@@ -165,13 +167,20 @@ def create_run(req: RunRequest) -> RunResponse:
     store = _store(settings)
     sink = None
     if store is not None:
-        if store.exists(run_id):
-            raise HTTPException(409, f"Ya existe una corrida con id {run_id}")
         llm_model = settings.llm_model if settings.llm_provider != "none" else None
-        store.create_run(
-            run_id, req.theme, req.method, llm_model, req.model_dump(exclude={"run_id"})
-        )
-        sink = DatabaseSink(store)
+        try:
+            if store.exists(run_id):
+                raise HTTPException(409, f"Ya existe una corrida con id {run_id}")
+            store.create_run(
+                run_id, req.theme, req.method, llm_model, req.model_dump(exclude={"run_id"})
+            )
+            sink = DatabaseSink(store)
+        except HTTPException:
+            raise
+        except Exception:
+            # Base caída o sin migrar: el análisis corre igual, sin historial
+            log.exception("No se pudo registrar la corrida %s en la base", run_id)
+            store = None
 
     try:
         result = run_analysis(
@@ -265,6 +274,19 @@ def _require_store() -> RunStore:
             503, "No hay base de datos configurada: el historial no está disponible"
         )
     return store
+
+
+@app.exception_handler(SQLAlchemyError)
+def _database_error(_request, exc: SQLAlchemyError) -> JSONResponse:
+    """Errores de la base en los endpoints de historial: 503 con un mensaje claro."""
+    log.error("Error de base de datos: %s", exc)
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": "La base de datos no respondió o no tiene las tablas "
+            "(¿falta correr `foco db upgrade`?)."
+        },
+    )
 
 
 def _fail(store: RunStore | None, run_id: str, error: Exception) -> None:

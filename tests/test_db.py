@@ -180,6 +180,21 @@ def test_api_marks_failed_runs(client):
     assert detail["status"] == "failed" and "No se encontraron" in detail["error"]
 
 
+def test_unmigrated_database_does_not_block_analysis(sample_csv, monkeypatch, tmp_path):
+    # La base existe pero sin tablas, como Supabase antes de `foco db upgrade`
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DATA_PATH", str(sample_csv))
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'vacia.db').as_posix()}")
+    client = TestClient(app)
+    resp = client.post(
+        "/api/runs", json={"theme": "elecciones", "keywords": KEYWORDS, "use_llm": False}
+    )
+    assert resp.status_code == 200 and resp.json()["topics"]
+    history = client.get("/api/runs")
+    assert history.status_code == 503 and "foco db upgrade" in history.json()["detail"]
+
+
 def test_history_requires_a_database(sample_csv, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DATA_PATH", str(sample_csv))
