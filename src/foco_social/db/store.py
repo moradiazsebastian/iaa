@@ -224,7 +224,7 @@ def _iso(value: datetime) -> str:
     # SQLite devuelve fechas sin zona; se guardaron en UTC
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
-    return value.isoformat(timespec="milliseconds")
+    return value.isoformat(timespec="microseconds")
 
 
 def _path_key(path: str) -> list[int]:

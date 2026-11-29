@@ -87,9 +87,13 @@ def test_run_lifecycle_with_trace(store, settings):
     first = run["assignments"][0]
     assert first["topic"] != "(sin tópico)" and first["text"]
 
-    spans = store.get_spans("run-0001")  # ordenados por inicio: la raíz primero
-    assert spans[0]["name"] == "run" and spans[0]["parent_id"] is None
-    assert [s["name"] for s in spans if s["parent_id"] is None] == ["run"]
+    # El orden entre spans que empiezan en el mismo instante no está garantizado:
+    # se verifica la estructura del árbol, no la posición
+    spans = store.get_spans("run-0001")
+    roots = [s for s in spans if s["parent_id"] is None]
+    assert [s["name"] for s in roots] == ["run"]
+    ids = {s["id"] for s in spans}
+    assert all(s["parent_id"] in ids for s in spans if s["parent_id"] is not None)
     assert summarize_trace(spans)["status"] == "succeeded"
     assert {s["name"] for s in spans} >= {"retrieve", "search", "split_topic[raíz]"}
 
