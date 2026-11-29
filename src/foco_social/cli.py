@@ -126,6 +126,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="Resumen y spans en JSON")
     p.set_defaults(func=cmd_trace)
 
+    p = sub.add_parser("db", help="Migraciones de la base de datos (usa DATABASE_URL)")
+    p.add_argument("action", choices=["upgrade", "current", "revision"])
+    p.add_argument("-m", "--message", help="Descripción de la migración nueva (para 'revision')")
+    p.set_defaults(func=cmd_db)
+
     p = sub.add_parser("make-sample", help="Genera el dataset sintético de ejemplo")
     p.add_argument("--out", type=Path, default=Path("data/sample/tweets.csv"))
     p.add_argument("--per-subtopic", type=int, default=40)
@@ -343,6 +348,23 @@ def _find_trace(run: str, runs_dir: Path) -> Path:
     if not traces:
         sys.exit(f"No encontré trazas para '{run}' en {runs_dir}/")
     return traces[0]
+
+
+def cmd_db(args) -> None:
+    from foco_social.db import migrate
+
+    url = get_settings().database_url
+    if not url:
+        sys.exit("Falta DATABASE_URL (o POSTGRES_URL) en el entorno o en .env.")
+    if args.action == "upgrade":
+        migrate.upgrade(url)
+        print("Base de datos actualizada a la última migración.")
+    elif args.action == "current":
+        migrate.current(url)
+    else:
+        if not args.message:
+            sys.exit("Indicá qué cambia con -m 'descripción'.")
+        migrate.new_revision(url, args.message)
 
 
 def cmd_make_sample(args) -> None:

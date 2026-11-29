@@ -1,4 +1,12 @@
-import type { AnalysisOptions, AnalysisRequest, AnalysisResult } from "@/lib/types";
+import { getBrowserSupabase } from "@/lib/supabase/client";
+import type {
+  AnalysisOptions,
+  AnalysisRequest,
+  AnalysisResult,
+  RunDetail,
+  RunList,
+  Trace,
+} from "@/lib/types";
 
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/+$/, "") ?? "";
 
@@ -12,6 +20,15 @@ export class ApiError extends Error {
   }
 }
 
+/** Token de la sesión de Supabase para la API (que lo verifica en cada pedido). */
+async function authHeaders(): Promise<Record<string, string>> {
+  const supabase = getBrowserSupabase();
+  if (!supabase) return {};
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 export async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     ...init,
@@ -19,6 +36,7 @@ export async function requestJson<T>(path: string, init?: RequestInit): Promise<
     headers: {
       Accept: "application/json",
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...(await authHeaders()),
       ...init?.headers,
     },
   });
@@ -43,8 +61,48 @@ export const createAnalysis = (request: AnalysisRequest) =>
     body: JSON.stringify(request),
   });
 
+/** Id de una corrida nueva: lo genera la web para seguir la traza mientras corre. */
+export function newRunId(): string {
+  return crypto.randomUUID().replaceAll("-", "");
+}
+
+// --- Historial (SWR usa la ruta como clave y como argumento) ------------------
+
+export const runsPath = (mine: boolean, offset: number, limit = 15) =>
+  `/api/runs?limit=${limit}&offset=${offset}${mine ? "&mine=true" : ""}`;
+
+export const fetchRuns = (path: string) => requestJson<RunList>(path);
+export const fetchRun = (path: string) => requestJson<RunDetail>(path);
+export const fetchTrace = (path: string) => requestJson<Trace>(path);
+
+export async function deleteRun(id: string): Promise<void> {
+  const response = await fetch(`${apiBaseUrl}/api/runs/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: await authHeaders(),
+  });
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    const detail =
+      payload && typeof payload === "object" && "detail" in payload
+        ? String(payload.detail)
+        : "No se pudo borrar la corrida.";
+    throw new ApiError(detail, response.status);
+  }
+}
+
+/** Mensaje para errores al leer el historial (el detalle de la API ya está en español). */
+export function historyErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 401) return "Tu sesión venció. Recargá la página para volver a ingresar.";
+    return error.message;
+  }
+  return "No pudimos conectar con la API. Revisá el servicio e intentá de nuevo.";
+}
+
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
+    if (error.status === 401) return "Tu sesión venció. Recargá la página para volver a ingresar.";
+    if (error.status === 403) return error.message;
     if (error.status === 400) return "Ese método no está disponible en este entorno.";
     if (error.status === 404) return "No encontramos mensajes para esa temática y esas palabras clave.";
     if (error.status === 422) return "Revisá los valores: alguno está fuera del rango permitido.";

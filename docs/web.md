@@ -124,6 +124,40 @@ Respuesta:
 `topics` es una lista plana ordenada por `path`. El árbol se arma con el `path`: `1.2` es
 hijo de `1`. `metrics` es `null` si el dataset no tiene etiquetas o si `evaluate` es `false`.
 
+El pedido acepta además `run_id` (8 a 64 letras, números, `-` o `_`): un id generado por la
+web para consultar la traza mientras la corrida avanza. La respuesta lo devuelve en `run_id`;
+si no se manda, la API genera uno.
+
+### Páginas
+
+| Ruta | Qué muestra |
+|---|---|
+| `/` | formulario y resultados del análisis. Mientras corre, muestra los pasos a medida que terminan; al terminar, enlaza al detalle guardado |
+| `/historial` | corridas del equipo (estado, autor, fecha, mensajes, costo), con filtro "Mis corridas" y paginado; se refresca sola si hay corridas en curso |
+| `/corridas/[id]` | una corrida guardada: temas, mensajes, calidad y **Ejecución** (la traza en cascada: cada paso con su duración, tokens y costo; se abre para ver entradas, salidas y prompts). Quien la ejecutó puede borrarla. Si está en curso o falló, muestra la ejecución hasta donde llegó |
+| `/login` | ingreso con Google |
+
+Todas comparten la barra lateral (`components/app-shell.tsx`). La traza se dibuja en
+`components/trace-view.tsx` a partir de `GET /api/runs/{id}/trace`.
+
+### Login
+
+Con Supabase configurado, la web pide ingresar con Google y la API exige el token de la
+sesión (`Authorization: Bearer ...`) en todos los endpoints salvo `/api/health` y
+`/api/options`. Solo entran los emails de `ALLOWED_EMAILS`. Detalle en [auth.md](auth.md).
+
+### Historial (requiere base de datos; ver [database.md](database.md))
+
+| Endpoint | Devuelve |
+|---|---|
+| `GET /api/runs?limit=20&offset=0&mine=false` | `{"runs": [...], "total": n}`, la más reciente primero; con `mine=true`, solo las del usuario. Cada corrida: `id`, `user_email`, `status`, `theme`, `method`, `llm`, `keywords`, `created_at`, `finished_at`, `n_tweets`, `cost_usd` |
+| `GET /api/runs/{id}` | lo anterior más `params`, `stats`, `metrics`, `error`, `topics` y `assignments` (mismo formato que la respuesta de `POST /api/runs`) |
+| `DELETE /api/runs/{id}` | 204; borra la corrida con su traza. Solo quien la ejecutó (403 si es de otro) |
+| `GET /api/runs/{id}/trace` | `{"summary": {...}, "spans": [...]}`: estado, duración, tokens, costo, eventos y errores, más cada paso. Mientras la corrida está en curso trae los pasos terminados |
+
+`status` es `running`, `succeeded`, `degraded` (se agotó `MAX_COST_USD`) o `failed`.
+`/api/options` informa `history_available`.
+
 Errores (cuerpo `{"detail": "mensaje"}`):
 
 | Código | Cuándo |
@@ -131,7 +165,9 @@ Errores (cuerpo `{"detail": "mensaje"}`):
 | 422 | pedido inválido (p. ej. `depth` fuera de rango) |
 | 404 | ningún mensaje coincide con las keywords |
 | 400 | método no instalado (BERTopic en Vercel) |
-| 503 | `use_llm: true` pero no hay LLM configurado |
+| 503 | `use_llm: true` pero no hay LLM configurado; o el historial sin base de datos (o sin migrar) |
+| 409 | ya existe una corrida con ese `run_id` |
+| 502 | el LLM devolvió una respuesta que no respeta el esquema |
 
 Una corrida con LLM tarda entre segundos y un par de minutos: la interfaz tiene que mostrar
 un estado de carga.

@@ -27,6 +27,7 @@ modelo o dataset sin afectar a los demás. `.env.example` es la plantilla versio
 | `seed` | `42` | semilla del clustering, del muestreo y de Ollama |
 | `runs_dir` | `runs` | dónde se guardan los resultados |
 | `cache_dir` | `.cache` | dónde se guarda la caché del LLM |
+| `database_url` | `None` | conexión a Postgres para el historial de la web; se lee de `DATABASE_URL` o `POSTGRES_URL` ([database.md](database.md)) |
 
 ## `get_settings(**overrides)`
 

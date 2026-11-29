@@ -3,11 +3,14 @@
 from pathlib import Path
 from typing import Literal
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", populate_by_name=True
+    )
 
     llm_provider: Literal["anthropic", "openai", "google_genai", "ollama", "none"] = "anthropic"
     llm_model: str = "claude-opus-5-5"
@@ -21,15 +24,35 @@ class Settings(BaseSettings):
     embeddings: Literal["tfidf", "sentence-transformers"] = "tfidf"  # solo para kmeans
     embedding_model: str = "paraphrase-multilingual-MiniLM-L12-v2"
     max_llm_reassign: int = 120  # tope de mensajes dudosos que revisa el LLM por nivel
+    seed: int = 42
 
     # Observabilidad
     trace_full_prompts: bool = False  # por defecto los prompts se guardan truncados
     max_cost_usd: float | None = None  # presupuesto por corrida; None = sin límite
     llm_prices: dict[str, tuple[float, float]] = {}  # USD por millón de tokens (in, out)
-    seed: int = 42
 
     runs_dir: Path = Path("runs")
     cache_dir: Path = Path(".cache")
+
+    # Base de datos (Supabase). La integración de Vercel la carga como POSTGRES_URL.
+    database_url: str | None = Field(
+        default=None, validation_alias=AliasChoices("DATABASE_URL", "POSTGRES_URL")
+    )
+
+    # Login con Supabase Auth (ver auth.py). Con alguna de las dos primeras, la API pide login.
+    supabase_url: str | None = Field(
+        default=None, validation_alias=AliasChoices("SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_URL")
+    )
+    supabase_jwt_secret: str | None = None  # solo proyectos que firman con secreto (HS256)
+    allowed_emails: str = ""  # emails del equipo separados por coma
+
+    @property
+    def auth_enabled(self) -> bool:
+        return bool(self.supabase_url or self.supabase_jwt_secret)
+
+    @property
+    def allowed_email_set(self) -> set[str]:
+        return {e.strip().lower() for e in self.allowed_emails.split(",") if e.strip()}
 
 
 def get_settings(**overrides) -> Settings:

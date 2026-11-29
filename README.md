@@ -198,6 +198,7 @@ src/foco_social/
   schemas.py        modelos de datos y esquemas de salida del LLM
   clustering.py     vectorización + KMeans
   observability.py  trazas de cada corrida (spans, costo, presupuesto)
+  db/               base de datos de la app web (Supabase): corridas y trazas
   trace_view.py     árbol y resumen de una traza (foco trace)
   topic_models.py   métodos de tópicos intercambiables (KMeans, LDA, BERTopic)
   graph/            estado, nodos y armado del grafo LangGraph

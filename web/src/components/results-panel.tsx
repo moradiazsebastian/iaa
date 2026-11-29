@@ -2,17 +2,23 @@
 
 import { Activity, ArrowUpRight, Clock3, MessageSquareText, Sparkles } from "lucide-react";
 import type { ReactNode } from "react";
+import Link from "next/link";
 import type { AnalysisResult } from "@/lib/types";
 import { formatNumber, formatSeconds } from "@/lib/format";
 import { AssignmentTable } from "@/components/assignment-table";
 import { MetricsPanel } from "@/components/metrics-panel";
+import { LiveSteps, TraceView } from "@/components/trace-view";
 import { TopicTree } from "@/components/topic-tree";
 
-export type ResultsView = "topics" | "messages" | "quality";
+export type ResultsView = "topics" | "messages" | "quality" | "execution";
 
 interface ResultsPanelProps {
   result: AnalysisResult | null;
   isRunning: boolean;
+  /** Corrida en curso: muestra sus pasos a medida que terminan (requiere historial). */
+  liveRunId?: string | null;
+  /** Corrida guardada: habilita la pestaña "Ejecución" con su traza. */
+  executionRunId?: string | null;
   selectedPath: string | null;
   activeView: ResultsView;
   datasetHasLabels: boolean;
@@ -24,6 +30,8 @@ interface ResultsPanelProps {
 export function ResultsPanel({
   result,
   isRunning,
+  liveRunId,
+  executionRunId,
   selectedPath,
   activeView,
   datasetHasLabels,
@@ -39,9 +47,9 @@ export function ResultsPanel({
           <h2 id="results-title">Resultados</h2>
         </div>
         {result && (
-          <a className="text-link" href="#nuevo-analisis">
+          <Link className="text-link" href="/#nuevo-analisis">
             Nuevo análisis <ArrowUpRight className="link-arrow" aria-hidden="true" />
-          </a>
+          </Link>
         )}
       </div>
 
@@ -54,6 +62,7 @@ export function ResultsPanel({
             <p className="section-kicker">TRABAJANDO</p>
             <h3>Buscando patrones en la conversación</h3>
             <p>El agente está agrupando mensajes y preparando los temas. Puede tardar unos minutos.</p>
+            {liveRunId && <LiveSteps runId={liveRunId} />}
           </div>
           <span className="button-spinner" aria-hidden="true" />
         </div>
@@ -97,6 +106,9 @@ export function ResultsPanel({
             <button type="button" role="tab" aria-selected={activeView === "topics"} aria-controls="result-view" onClick={() => onChangeView("topics")}>Temas</button>
             <button type="button" role="tab" aria-selected={activeView === "messages"} aria-controls="result-view" onClick={() => onChangeView("messages")}>Mensajes <span>{formatNumber(result.assignments.length)}</span></button>
             <button type="button" role="tab" aria-selected={activeView === "quality"} aria-controls="result-view" onClick={() => onChangeView("quality")}>Calidad</button>
+            {executionRunId && (
+              <button type="button" role="tab" aria-selected={activeView === "execution"} aria-controls="result-view" onClick={() => onChangeView("execution")}>Ejecución</button>
+            )}
           </div>
 
           <div id="result-view" role="tabpanel" tabIndex={0} className="result-view">
@@ -109,6 +121,7 @@ export function ResultsPanel({
             {activeView === "quality" && (
               <MetricsPanel metrics={result.metrics} hasLabels={datasetHasLabels} />
             )}
+            {activeView === "execution" && executionRunId && <TraceView runId={executionRunId} />}
           </div>
         </>
       )}

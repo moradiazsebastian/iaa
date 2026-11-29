@@ -325,4 +325,5 @@ def summarize(value: Any) -> Any:
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    # Microsegundos: con milisegundos, un nodo y su primer hijo suelen empatar
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
