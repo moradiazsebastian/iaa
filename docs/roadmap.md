@@ -67,7 +67,7 @@ Opus 5.5 cuesta unos USD 0,28 por corrida, contra ~USD 0,01 de un modelo abierto
 
 | Paso | Qué |
 |---|---|
-| 2.1 | **Keywords basadas en los datos.** Buscar primero con la temática, sacar los términos frecuentes de esos mensajes con TF-IDF, y que el LLM **elija y amplíe** a partir de esa lista. Un span nuevo, `plan_queries`, muestra qué se propuso y qué se eligió. |
+| 2.1 ✅ | **Keywords basadas en los datos.** El LLM propone una primera lista, se hace una búsqueda de sondeo, y el LLM **elige y amplía** viendo cuántos mensajes trajo cada keyword y los términos frecuentes de esos mensajes. Span `probe` y evento `keywords_refined`. En el dataset de ejemplo, la cobertura pasó de ~10 % a 72–85 % con `gpt-oss-120b` y de 40 % a 65 % con `qwen2.5:7b` (ver [bitacora.md](bitacora.md)). |
 | 2.2 | **Prompt de keywords:** palabras o frases cortas, sin años ni hashtags inventados, que cubran los subtemas. |
 | 2.3 | **Medir lo que se pierde.** `foco eval` informa la **cobertura**: qué parte de los mensajes etiquetados se recuperó, con las métricas de relevancia del PR #5. Así un tema perdido baja el puntaje. |
 | 2.4 | **Modelo por tarea:** `LLM_MODEL_PLAN`, `LLM_MODEL_LABEL` y `LLM_MODEL_ASSIGN`, cada uno con su proveedor, URL y API key. Permite combinar, por ejemplo, Claude para keywords y nombres con `gpt-oss` para reasignar. |

@@ -2,9 +2,11 @@ import re
 
 import pytest
 
+from foco_social.graph.nodes import plan_keywords
 from foco_social.llm import LLM
 from foco_social.runner import run_analysis, save_run
 from foco_social.schemas import Assignment, Assignments, SearchPlan, TopicLabel, TopicLabels
+from foco_social.sources import StaticSource
 
 KEYWORDS = ["debate", "encuesta", "fraude", "voto", "inflacion", "candidato", "campaña"]
 
@@ -66,3 +68,88 @@ def test_save_run_writes_outputs(settings, tmp_path):
     run_dir = save_run(result, settings, tmp_path / "run")
     for name in ["config.json", "topics.json", "assignments.csv", "report.md"]:
         assert (run_dir / name).exists()
+
+
+class ScriptedPlanner(StubLLM):
+    """Como StubLLM, pero devuelve las listas de keywords dadas, en orden, y guarda cada
+    pedido de keywords (tarea y prompt)."""
+
+    def __init__(self, settings, *lists):
+        super().__init__(settings)
+        self.lists = list(lists)
+        self.calls = []
+
+    def structured(self, schema, system, user, task=None):
+        if schema is not SearchPlan:
+            return super().structured(schema, system, user, task)
+        self.calls.append((task, user))
+        return SearchPlan(keywords=self.lists.pop(0))
+
+
+def test_keywords_are_grounded_in_the_data(settings):
+    llm = ScriptedPlanner(
+        settings,
+        ["fraude", "elecciones2023"],
+        # conserva una keyword sin resultados y escribe un nombre con guion bajo
+        ["fraude", "elecciones2023", "Julian_Paredes"],
+    )
+    source = StaticSource(settings.data_path)
+    keywords = plan_keywords("elecciones", llm, source=source)
+
+    assert [task for task, _ in llm.calls] == ["plan_keywords", "refine_keywords"]
+    refine_prompt = llm.calls[1][1]
+    # El LLM ve cuántos mensajes trajo cada keyword: las que no trajeron nada quedan en evidencia
+    assert re.search(r"- fraude: [1-9]", refine_prompt)
+    assert "- elecciones2023: 0" in refine_prompt
+    # ...y los términos frecuentes de esos mensajes, que no repiten las keywords
+    terms = refine_prompt.split("# Términos frecuentes")[1].split("#")[0]
+    assert "- fraude" not in terms and re.search(r"- \w", terms)
+    assert keywords == ["elecciones", "fraude", "julian paredes"]
+
+
+def test_grounding_can_be_turned_off(settings):
+    llm = ScriptedPlanner(settings, ["fraude", "voto"])
+    source = StaticSource(settings.data_path)
+    keywords = plan_keywords("elecciones", llm, source=source, grounded=False)
+    assert [task for task, _ in llm.calls] == ["plan_keywords"]
+    assert keywords == ["elecciones", "fraude", "voto"]
+
+
+def test_without_hits_the_initial_keywords_are_kept(settings):
+    llm = ScriptedPlanner(settings, ["zzzinexistente"])
+    source = StaticSource(settings.data_path)
+    keywords = plan_keywords("qqqnada", llm, source=source)
+    assert [task for task, _ in llm.calls] == ["plan_keywords"]
+    assert keywords == ["qqqnada", "zzzinexistente"]
+
+
+def test_run_uses_the_keyword_grounding_setting(settings):
+    llm = ScriptedPlanner(settings, ["fraude"], ["fraude", "voto"])
+    result = run_analysis(settings, theme="elecciones", n_topics=2, depth=1, llm=llm)
+    assert result.keywords == ["elecciones", "fraude", "voto"]
+
+    off = settings.model_copy(update={"keyword_grounding": False})
+    llm = ScriptedPlanner(off, ["fraude"])
+    result = run_analysis(off, theme="elecciones", n_topics=2, depth=1, llm=llm)
+    assert result.keywords == ["elecciones", "fraude"]
+
+
+def test_invalid_refine_response_keeps_the_initial_keywords(settings):
+    class Failing(ScriptedPlanner):
+        def structured(self, schema, system, user, task=None):
+            if task == "refine_keywords":
+                raise ValueError("Respuesta del LLM inválida")
+            return super().structured(schema, system, user, task)
+
+    llm = Failing(settings, ["fraude", "voto"])
+    keywords = plan_keywords("elecciones", llm, source=StaticSource(settings.data_path))
+    assert keywords == ["elecciones", "fraude", "voto"]
+
+
+def test_probe_also_searches_the_words_of_each_phrase():
+    from foco_social.graph.nodes import _phrase_words
+
+    words = _phrase_words(
+        ["encuestas electorales", "voto", "campaña_2023", "#debate", "de la urna"]
+    )
+    assert words == ["encuestas", "electorales", "campana"]

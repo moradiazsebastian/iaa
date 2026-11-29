@@ -45,6 +45,14 @@ Términos más característicos de cada cluster: une los mensajes de cada grupo 
 y aplica TF-IDF entre grupos (un c-TF-IDF simplificado). Se usan como pista para el LLM y
 como nombre del tópico cuando no hay LLM.
 
+## `frequent_terms(texts, exclude, n_terms=40, min_df=2)`
+
+Palabras y pares de palabras que aparecen en más mensajes, con su cantidad. Omite stopwords,
+números, términos en menos de `min_df` mensajes y términos que contienen alguna keyword de
+`exclude`. Si una palabra solo aparece dentro de un mismo par ("julian" en "julian paredes"),
+queda solo el par. La usa el sondeo de `plan_queries` para mostrarle al LLM qué se escribe de
+verdad sobre la temática (ver [graph.md](graph.md#plan_queries)).
+
 ## Limitación conocida
 
 Con TF-IDF, los nombres propios frecuentes (candidatos) pesan mucho y pueden agrupar

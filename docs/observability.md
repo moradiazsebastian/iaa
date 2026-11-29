@@ -34,7 +34,7 @@ LLM: 9 llamadas, 0 desde caché · 7,232 tokens de entrada, 2,067 de salida · U
 |---|---|---|---|
 | `run` | ◆ | la corrida entera; su estado (`succeeded`, `degraded`, `failed`) | `runner.run_analysis` |
 | `node` | ■ | un nodo del grafo y qué cambió en el estado (conteos, nunca contenido) | `traced()` en `graph/build.py` |
-| `retrieval` | ⌕ | la búsqueda: keywords, fechas, límite, mensajes encontrados | `Nodes.retrieve` |
+| `retrieval` | ⌕ | la búsqueda: keywords, fechas, límite, mensajes encontrados. El sondeo (`probe`) agrega las keywords sin resultados y los términos frecuentes | `Nodes.retrieve`, `plan_keywords` |
 | `clustering` | ◎ | el método de tópicos: tamaño de cada grupo, mensajes con confianza 0 | `Nodes.split_topic` |
 | `llm` | ✦ | tarea, prompts, respuesta, tokens, costo, acierto de caché | `LLM.structured` |
 | `event` | • | algo que pasó en un instante (ver abajo) | varios |
@@ -55,6 +55,8 @@ Campos de cada span: `id`, `parent_id`, `run_id`, `name`, `kind`, `started_at`, 
 | `budget_exceeded` | se alcanzó `MAX_COST_USD` y se evitó una llamada al LLM |
 | `degraded` | por falta de presupuesto, un paso usó su alternativa sin LLM |
 | `not_split` | un tópico no se dividió (pocos mensajes o sin estructura) |
+| `keywords_refined` | el LLM ajustó las keywords con el sondeo; dice cuáles agregó y cuáles quitó |
+| `not_grounded` | el sondeo no trajo mensajes y quedaron las keywords de la primera lista |
 
 Los errores no son eventos: el span donde ocurrió queda con `status: error` y el mensaje,
 igual que todos sus padres hasta `run`.

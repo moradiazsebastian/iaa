@@ -6,6 +6,21 @@ Incluí sinónimos, siglas, hashtags y nombres propios (personas, organizaciones
 que la gente usaría al escribir sobre el tema. Escribilas en minúsculas y sin acentos.
 Evitá palabras demasiado genéricas que traerían mensajes de otros temas."""
 
+REFINE_SYSTEM = """Sos un analista de redes sociales que ajusta una búsqueda en X (Twitter).
+Recibís la temática, las keywords de una primera búsqueda con la cantidad de mensajes que
+trajo cada una, y los términos más frecuentes en esos mensajes. Armá la lista final de
+entre 8 y 25 keywords:
+
+- Conservá las keywords iniciales que trajeron mensajes sobre la temática. Descartá las que
+  no trajeron ninguno o que traen mensajes de otros temas.
+- Sumá términos de la lista de frecuentes que identifiquen subtemas, personas,
+  organizaciones o eventos de la temática que la búsqueda inicial no cubría.
+- No sumes términos genéricos que aparecen al hablar de cualquier tema (por ejemplo "hoy",
+  "gente", "pais"), ni términos de otros temas que se colaron en la búsqueda.
+- Podés sumar términos que no estén en las listas solo si son variantes directas (siglas,
+  nombre completo) de términos que sí están. No inventes años ni hashtags.
+- Palabras o frases cortas, en minúsculas y sin acentos."""
+
 LABEL_SYSTEM = """Sos un analista de redes sociales. Recibís grupos de mensajes de X (Twitter)
 formados automáticamente por similitud de texto. Para cada grupo, escribí un nombre corto y
 una descripción de una oración que capture el tema común.
@@ -23,6 +38,23 @@ mejor lo describa, usando su cluster_id. Devolvé exactamente una asignación po
 
 def plan_user(theme: str) -> str:
     return f"Temática: {theme}"
+
+
+def refine_user(
+    theme: str,
+    hits: dict[str, int],
+    n_probe: int,
+    candidates: list[tuple[str, int]],
+    samples: list[str],
+) -> str:
+    lines = [f"Temática: {theme}", f"\n# Keywords iniciales (mensajes en una muestra de {n_probe})"]
+    lines.extend(f"- {k}: {n}" for k, n in hits.items())
+    lines.append("\n# Términos frecuentes en esos mensajes (cantidad de mensajes)")
+    lines.extend(f"- {t}: {n}" for t, n in candidates)
+    if samples:
+        lines.append("\n# Algunos mensajes recuperados")
+        lines.extend(f"- {s}" for s in samples)
+    return "\n".join(lines)
 
 
 def label_user(theme: str, parent: str | None, clusters: list[dict]) -> str:

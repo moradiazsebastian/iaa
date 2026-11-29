@@ -203,7 +203,14 @@ def cmd_compare(args) -> None:
     keywords = (
         [k.strip() for k in args.keywords.split(",")]
         if args.keywords
-        else plan_keywords(args.theme, LLM(base))
+        else plan_keywords(
+            args.theme,
+            LLM(base),
+            source=StaticSource(base.data_path),
+            since=args.since,
+            until=args.until,
+            grounded=base.keyword_grounding,
+        )
     )
     log.info("Keywords compartidas por todas las celdas: %s", keywords)
 
