@@ -39,6 +39,21 @@ class Settings(BaseSettings):
         default=None, validation_alias=AliasChoices("DATABASE_URL", "POSTGRES_URL")
     )
 
+    # Login con Supabase Auth (ver auth.py). Con alguna de las dos primeras, la API pide login.
+    supabase_url: str | None = Field(
+        default=None, validation_alias=AliasChoices("SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_URL")
+    )
+    supabase_jwt_secret: str | None = None  # solo proyectos que firman con secreto (HS256)
+    allowed_emails: str = ""  # emails del equipo separados por coma
+
+    @property
+    def auth_enabled(self) -> bool:
+        return bool(self.supabase_url or self.supabase_jwt_secret)
+
+    @property
+    def allowed_email_set(self) -> set[str]:
+        return {e.strip().lower() for e in self.allowed_emails.split(",") if e.strip()}
+
 
 def get_settings(**overrides) -> Settings:
     return Settings(**{k: v for k, v in overrides.items() if v is not None})

@@ -29,12 +29,14 @@ class RunStore:
         llm_model: str | None,
         params: dict[str, Any],
         user_id: str | None = None,
+        user_email: str | None = None,
     ) -> None:
         with Session(self.engine) as session, session.begin():
             session.add(
                 Run(
                     id=run_id,
                     user_id=user_id,
+                    user_email=user_email,
                     status="running",
                     theme=theme,
                     method=method,
@@ -170,6 +172,7 @@ def _run_summary(run: Run) -> dict[str, Any]:
     return {
         "id": run.id,
         "user_id": run.user_id,
+        "user_email": run.user_email,
         "status": run.status,
         "theme": run.theme,
         "method": run.method,

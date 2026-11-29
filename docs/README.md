@@ -27,6 +27,7 @@ foco eval / repro / compare → métricas         evaluation/metrics.py
 | `runner.py` | Ejecuta el grafo de punta a punta y guarda los resultados | [runner.md](runner.md) |
 | `api.py`, `api/index.py`, `vercel.json` | API HTTP para la app web y su despliegue en Vercel | [web.md](web.md) |
 | `db/` | Base de datos de la app web: corridas, tópicos, asignaciones y trazas | [database.md](database.md) |
+| `auth.py`, `web/src/proxy.ts`, `web/src/app/login/` | Login con Google (Supabase) solo para el equipo | [auth.md](auth.md) |
 | `config.py` | Configuración leída de `.env` | [config.md](config.md) |
 | `llm.py` | Acceso al LLM con salida estructurada y caché en disco | [llm.md](llm.md) |
 | `observability.py`, `trace_view.py` | Trazas paso a paso, costo, presupuesto y `foco trace` | [observability.md](observability.md) |

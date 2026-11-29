@@ -6,7 +6,16 @@ from foco_social.evaluation.synthetic import generate
 
 # Variables del .env del desarrollador que los tests nunca deben ver: con ellas, un test
 # podría escribir en la base de producción o llamar a un LLM pago.
-REAL_ENV = ["DATABASE_URL", "POSTGRES_URL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+REAL_ENV = [
+    "DATABASE_URL",
+    "POSTGRES_URL",
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+    "SUPABASE_URL",
+    "NEXT_PUBLIC_SUPABASE_URL",
+    "SUPABASE_JWT_SECRET",
+    "ALLOWED_EMAILS",
+]
 
 
 @pytest.fixture(autouse=True)

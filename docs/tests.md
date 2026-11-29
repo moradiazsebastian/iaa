@@ -15,6 +15,7 @@ ejecuta en cada push y pull request.
 | `test_observability.py` | El tracer: spans anidados, errores, eventos, costo y presupuesto, caché, truncado de prompts, propagación a hilos, archivo JSONL que sobrevive a un corte |
 | `test_tracing.py` | La instrumentación de punta a punta con un modelo falso que reporta tokens: árbol conectado, totales, caché, presupuesto que degrada, tope de reasignación, errores, límite de recursión y `foco trace` |
 | `test_db.py` | Migraciones iguales a los modelos, URL de Supabase, ciclo de vida de una corrida con su traza, corrida fallida, historial paginado, borrado en cascada, endpoints de historial y que una base sin migrar no frene el análisis. Corre con SQLite y, en la CI, con Postgres |
+| `test_auth.py` | Login: tokens de Supabase válidos e inválidos (vencidos, sin sesión, otra clave, sin firma, claves asimétricas), lista de emails, y en la API el login exigido, el autor de cada corrida y el borrado solo por el autor |
 | `test_api.py` | Endpoints de la API: salud, opciones, una corrida sin LLM con métricas, y los errores 503 (sin LLM), 404 (sin mensajes) y 422 (pedido inválido); además, que `api/index.py` exponga la misma app |
 
 ## `StubLLM`

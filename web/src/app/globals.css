@@ -373,3 +373,22 @@ a { color: inherit; text-decoration: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* --- Login ----------------------------------------------------------------- */
+.login-shell { min-height: 100vh; display: grid; place-items: center; padding-block: 32px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); background: radial-gradient(circle at 20% 10%, #e7efd9 0, transparent 45%), var(--canvas); }
+.login-card { width: min(100%, 420px); display: flex; flex-direction: column; gap: 14px; padding: 34px 30px 30px; border: 1px solid var(--line); border-radius: 18px; background: var(--paper); box-shadow: 0 18px 50px #14231d14; }
+.login-card h1 { margin: 0; color: var(--ink); font-size: 24px; letter-spacing: -0.6px; line-height: 1.2; text-wrap: balance; }
+.login-mark { margin-bottom: 6px; }
+.login-copy { margin: -4px 0 6px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.login-card .run-alert { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid #ecd6cf; border-radius: 10px; font-size: 12px; line-height: 1.45; }
+.login-card .run-alert svg { width: 16px; height: 16px; flex: 0 0 auto; color: var(--rust); }
+.google-button { justify-content: center; }
+.google-logo { width: 18px; height: 18px; padding: 2px; border-radius: 4px; background: #fff; }
+
+/* --- Sesión en la barra lateral ---------------------------------------------- */
+.user-menu { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 3px 14px; padding: 10px 11px; border: 1px solid #304139; border-radius: 12px; }
+.user-menu > div { min-width: 0; }
+.user-menu strong { display: block; margin-top: 5px; overflow: hidden; color: #f2f4ee; font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.rail-icon-button { flex: 0 0 auto; border-color: #304139; background: #1b2d24; color: #c9d3cc; }
+.rail-icon-button:hover { background: #283d31; color: #fff; }
+.rail-icon-button svg { width: 14px; height: 14px; }

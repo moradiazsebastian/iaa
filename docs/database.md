@@ -44,8 +44,9 @@ guarda; los endpoints de historial responden 503 con el aviso de correr `foco db
 | `assignments` | `run_id`, `tweet_id` | tópico asignado y texto del mensaje |
 | `spans` | `run_id`, `id` | la traza: los mismos campos que `trace.jsonl` (ver [observability.md](observability.md)) |
 
-Borrar una corrida borra en cascada sus tópicos, asignaciones y spans. `user_id` queda vacío
-hasta que esté el login (fase 3.5).
+Borrar una corrida borra en cascada sus tópicos, asignaciones y spans. Con el login activo,
+`runs` guarda también quién la ejecutó (`user_id`, `user_email`; migración `0003`; ver
+[auth.md](auth.md)).
 
 **Seguridad:** Supabase publica las tablas del esquema `public` en su API REST, cuya clave
 anónima llega al navegador. La migración inicial activa Row Level Security sin políticas en

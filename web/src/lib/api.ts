@@ -1,3 +1,4 @@
+import { getBrowserSupabase } from "@/lib/supabase/client";
 import type { AnalysisOptions, AnalysisRequest, AnalysisResult } from "@/lib/types";
 
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/+$/, "") ?? "";
@@ -12,6 +13,15 @@ export class ApiError extends Error {
   }
 }
 
+/** Token de la sesión de Supabase para la API (que lo verifica en cada pedido). */
+async function authHeaders(): Promise<Record<string, string>> {
+  const supabase = getBrowserSupabase();
+  if (!supabase) return {};
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 export async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     ...init,
@@ -19,6 +29,7 @@ export async function requestJson<T>(path: string, init?: RequestInit): Promise<
     headers: {
       Accept: "application/json",
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...(await authHeaders()),
       ...init?.headers,
     },
   });
@@ -45,6 +56,8 @@ export const createAnalysis = (request: AnalysisRequest) =>
 
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
+    if (error.status === 401) return "Tu sesión venció. Recargá la página para volver a ingresar.";
+    if (error.status === 403) return error.message;
     if (error.status === 400) return "Ese método no está disponible en este entorno.";
     if (error.status === 404) return "No encontramos mensajes para esa temática y esas palabras clave.";
     if (error.status === 422) return "Revisá los valores: alguno está fuera del rango permitido.";

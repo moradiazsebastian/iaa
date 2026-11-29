@@ -5,6 +5,7 @@ import useSWR from "swr";
 import { Activity, ArrowDownRight, CircleAlert, RotateCw } from "lucide-react";
 import { AnalysisForm } from "@/components/analysis-form";
 import { ResultsPanel, type ResultsView } from "@/components/results-panel";
+import { UserMenu } from "@/components/user-menu";
 import { createAnalysis, errorMessage, fetchAnalysisOptions } from "@/lib/api";
 import type { AnalysisRequest, AnalysisResult } from "@/lib/types";
 
@@ -66,6 +67,7 @@ export function AnalysisWorkspace() {
               <small>{options?.dataset_has_labels ? "Con etiquetas de referencia" : "Mensajes disponibles para análisis"}</small>
             </div>
           </div>
+          <UserMenu />
           <span className="version-label">FOCO SOCIAL <span>·</span> 0.1</span>
         </div>
       </aside>

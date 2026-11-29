@@ -1,6 +1,6 @@
 """Tablas de la base: corridas, sus tópicos, la asignación de cada mensaje y la traza.
 
-Los usuarios viven en Supabase Auth; acá solo se guarda su id (`user_id`).
+Los usuarios viven en Supabase Auth; acá solo se guarda su id y su email.
 """
 
 from datetime import datetime
@@ -21,6 +21,7 @@ class Run(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False), index=True)
+    user_email: Mapped[str | None] = mapped_column(String(320))
     status: Mapped[str] = mapped_column(String(16), index=True)  # running/succeeded/...
     theme: Mapped[str] = mapped_column(String(200))
     method: Mapped[str] = mapped_column(String(32))

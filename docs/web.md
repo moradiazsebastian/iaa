@@ -128,12 +128,19 @@ El pedido acepta además `run_id` (8 a 64 letras, números, `-` o `_`): un id ge
 web para consultar la traza mientras la corrida avanza. La respuesta lo devuelve en `run_id`;
 si no se manda, la API genera uno.
 
+### Login
+
+Con Supabase configurado, la web pide ingresar con Google y la API exige el token de la
+sesión (`Authorization: Bearer ...`) en todos los endpoints salvo `/api/health` y
+`/api/options`. Solo entran los emails de `ALLOWED_EMAILS`. Detalle en [auth.md](auth.md).
+
 ### Historial (requiere base de datos; ver [database.md](database.md))
 
 | Endpoint | Devuelve |
 |---|---|
-| `GET /api/runs?limit=20&offset=0` | `{"runs": [...], "total": n}`, la más reciente primero. Cada corrida: `id`, `status`, `theme`, `method`, `llm`, `keywords`, `created_at`, `finished_at`, `n_tweets`, `cost_usd` |
+| `GET /api/runs?limit=20&offset=0&mine=false` | `{"runs": [...], "total": n}`, la más reciente primero; con `mine=true`, solo las del usuario. Cada corrida: `id`, `user_email`, `status`, `theme`, `method`, `llm`, `keywords`, `created_at`, `finished_at`, `n_tweets`, `cost_usd` |
 | `GET /api/runs/{id}` | lo anterior más `params`, `stats`, `metrics`, `error`, `topics` y `assignments` (mismo formato que la respuesta de `POST /api/runs`) |
+| `DELETE /api/runs/{id}` | 204; borra la corrida con su traza. Solo quien la ejecutó (403 si es de otro) |
 | `GET /api/runs/{id}/trace` | `{"summary": {...}, "spans": [...]}`: estado, duración, tokens, costo, eventos y errores, más cada paso. Mientras la corrida está en curso trae los pasos terminados |
 
 `status` es `running`, `succeeded`, `degraded` (se agotó `MAX_COST_USD`) o `failed`.
