@@ -1,7 +1,20 @@
 import pytest
 
+from foco_social import cli
 from foco_social.config import Settings
 from foco_social.evaluation.synthetic import generate
+
+# Variables del .env del desarrollador que los tests nunca deben ver: con ellas, un test
+# podría escribir en la base de producción o llamar a un LLM pago.
+REAL_ENV = ["DATABASE_URL", "POSTGRES_URL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+
+
+@pytest.fixture(autouse=True)
+def isolate_from_real_env(monkeypatch):
+    for name in REAL_ENV:
+        monkeypatch.delenv(name, raising=False)
+    # `foco` carga el .env buscando hacia arriba desde el código: en los tests, no
+    monkeypatch.setattr(cli, "load_dotenv", lambda *args, **kwargs: False)
 
 
 @pytest.fixture(scope="session")
