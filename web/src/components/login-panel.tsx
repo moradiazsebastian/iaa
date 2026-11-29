@@ -8,6 +8,8 @@ import { getBrowserSupabase } from "@/lib/supabase/client";
 const errors: Record<string, string> = {
   "no-autorizado":
     "Esa cuenta no está habilitada para Foco Social. Ingresá con el email que registró el equipo.",
+  "sin-lista":
+    "El servidor no tiene configurada la lista de emails habilitados (ALLOWED_EMAILS). Avisale a quien administra el proyecto.",
   callback: "No pudimos completar el ingreso con Google. Intentá de nuevo.",
   "sin-codigo": "El ingreso con Google se interrumpió. Intentá de nuevo.",
 };
@@ -19,10 +21,15 @@ export function LoginPanel() {
   const supabase = getBrowserSupabase();
   const [isRedirecting, setIsRedirecting] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [rejectedEmail, setRejectedEmail] = useState<string | null>(null);
 
   useEffect(() => {
-    // Cuenta fuera del equipo: se cierra su sesión para poder elegir otra
-    if (error === "no-autorizado") void supabase?.auth.signOut();
+    if (!supabase || (error !== "no-autorizado" && error !== "sin-lista")) return;
+    // Se muestra con qué cuenta se ingresó y se cierra su sesión para poder elegir otra
+    void supabase.auth.getUser().then(({ data }) => {
+      setRejectedEmail(data.user?.email ?? null);
+      return supabase.auth.signOut();
+    });
   }, [error, supabase]);
 
   async function signIn() {
@@ -52,7 +59,10 @@ export function LoginPanel() {
       {message && (
         <div className="run-alert" role="alert">
           <CircleAlert aria-hidden="true" />
-          <span>{message}</span>
+          <span>
+            {message}
+            {rejectedEmail && <> Ingresaste como <strong>{rejectedEmail}</strong>.</>}
+          </span>
         </div>
       )}
 

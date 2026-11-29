@@ -2,13 +2,15 @@
  * Emails habilitados (ALLOWED_EMAILS, separados por coma). Solo se lee en el servidor:
  * la lista no llega al navegador. Sin lista no entra nadie, igual que en la API.
  */
-export function isAllowedEmail(email: string | null | undefined): boolean {
-  if (!email) return false;
-  const allowed = (process.env.ALLOWED_EMAILS ?? "")
-    .split(",")
-    .map((value) => value.trim().toLowerCase())
+export function allowedEmails(): string[] {
+  return (process.env.ALLOWED_EMAILS ?? "")
+    .split(/[,;\s]+/)
+    .map((value) => value.replace(/^["']+|["']+$/g, "").trim().toLowerCase())
     .filter(Boolean);
-  return allowed.includes(email.toLowerCase());
+}
+
+export function isAllowedEmail(email: string | null | undefined): boolean {
+  return !!email && allowedEmails().includes(email.toLowerCase());
 }
 
 /** Destino seguro después del login: solo rutas internas. */

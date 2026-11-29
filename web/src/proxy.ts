@@ -1,6 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { isAllowedEmail } from "@/lib/auth";
+import { allowedEmails, isAllowedEmail } from "@/lib/auth";
 import { supabaseEnv } from "@/lib/supabase/config";
 
 const PUBLIC_PATHS = ["/login", "/auth"];
@@ -34,8 +34,12 @@ export async function proxy(request: NextRequest) {
 
   if (!isPublic && (!user || !allowed)) {
     const login = new URL("/login", request.url);
-    if (user) login.searchParams.set("error", "no-autorizado");
-    else if (path !== "/") login.searchParams.set("next", path);
+    if (user) {
+      // Distingue "la lista no está configurada" de "esta cuenta no está en la lista"
+      login.searchParams.set("error", allowedEmails().length ? "no-autorizado" : "sin-lista");
+    } else if (path !== "/") {
+      login.searchParams.set("next", path);
+    }
     return redirectKeepingCookies(login, response);
   }
   if (path === "/login" && user && allowed) {
