@@ -49,7 +49,8 @@ hasta que esté el login (fase 3.5).
 
 **Seguridad:** Supabase publica las tablas del esquema `public` en su API REST, cuya clave
 anónima llega al navegador. La migración inicial activa Row Level Security sin políticas en
-todas las tablas: esa API no puede leerlas ni escribirlas. El backend se conecta con el rol
+todas las tablas, incluida `alembic_version` (la que crea Alembic para registrar la
+migración aplicada; migración `0002`): esa API no puede leerlas ni escribirlas. El backend se conecta con el rol
 dueño de la base y no se ve afectado. **Toda tabla nueva tiene que activar RLS en su
 migración.**
 
