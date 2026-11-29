@@ -3,10 +3,16 @@ export interface AnalysisOptions {
   llm_available: boolean;
   llm_provider: string;
   llm_model: string;
+  llm_models?: ModelOption[];
   dataset: string;
   dataset_has_labels: boolean;
   history_available?: boolean;
   auth_required?: boolean;
+}
+
+export interface ModelOption {
+  id: string;
+  label: string;
 }
 
 export interface AnalysisRequest {
@@ -20,6 +26,7 @@ export interface AnalysisRequest {
   since: string | null;
   until: string | null;
   use_llm: boolean;
+  model?: string | null;
   evaluate: boolean;
   run_id?: string;
 }

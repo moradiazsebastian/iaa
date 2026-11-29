@@ -64,3 +64,50 @@ def test_vercel_entrypoint_exposes_the_same_app():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module.app is app
+
+
+GROQ_ENV = {"LLM_PROVIDER": "groq", "LLM_MODEL": "openai/gpt-oss-120b", "GROQ_API_KEY": "gsk-test"}
+
+
+def test_options_list_the_groq_models(client, monkeypatch):
+    for name, value in GROQ_ENV.items():
+        monkeypatch.setenv(name, value)
+    body = client.get("/api/options").json()
+    assert body["llm_available"] is True
+    assert body["llm_provider"] == "groq"
+    assert [m["id"] for m in body["llm_models"]] == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+
+
+def test_run_uses_the_chosen_model_and_rejects_unknown_ones(client, monkeypatch):
+    from foco_social import api
+
+    for name, value in GROQ_ENV.items():
+        monkeypatch.setenv(name, value)
+    used = []
+
+    def fake_run(settings, **kwargs):
+        used.append(settings.llm_model)
+        raise ValueError("No se encontraron mensajes")
+
+    monkeypatch.setattr(api, "run_analysis", fake_run)
+    request = {"theme": "elecciones", "keywords": KEYWORDS}
+
+    resp = client.post("/api/runs", json={**request, "model": "openai/gpt-oss-20b"})
+    assert resp.status_code == 404 and used == ["openai/gpt-oss-20b"]
+    assert client.post("/api/runs", json=request).status_code == 404
+    assert used[-1] == "openai/gpt-oss-120b"  # sin elegir: el modelo por defecto
+
+    resp = client.post("/api/runs", json={**request, "model": "claude-opus-5-5"})
+    assert resp.status_code == 400 and len(used) == 2
+
+
+def test_groq_needs_its_key_and_uses_the_openai_client(settings):
+    from foco_social.config import GROQ_BASE_URL
+    from foco_social.llm import LLM
+
+    groq = settings.model_copy(update={"llm_provider": "groq", "llm_model": "openai/gpt-oss-20b"})
+    with pytest.raises(ValueError, match="GROQ_API_KEY"):
+        LLM(groq)
+    model = LLM(groq.model_copy(update={"groq_api_key": "gsk-test"}))._model
+    assert type(model).__name__ == "ChatOpenAI"
+    assert str(model.openai_api_base) == GROQ_BASE_URL

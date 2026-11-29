@@ -12,22 +12,38 @@ interface AnalysisFormProps {
 
 const fallbackMethods = ["kmeans", "lda"];
 
+const providerLabels: Record<string, string> = {
+  anthropic: "Anthropic",
+  groq: "Groq",
+  ollama: "Ollama",
+  openai: "OpenAI",
+};
+
 export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps) {
   const [theme, setTheme] = useState("Elecciones presidenciales");
   const [keywords, setKeywords] = useState("debate, encuesta, fraude, voto, inflacion, candidato");
   const [method, setMethod] = useState("kmeans");
   const [nTopics, setNTopics] = useState("4");
   const [nSubtopics, setNSubtopics] = useState("2");
-  const [depth, setDepth] = useState("2");
+  // 1 nivel: con el plan gratuito de Groq, 2 niveles tarda ~4 min (cerca del corte de Vercel)
+  const [depth, setDepth] = useState("1");
   const [maxTweets, setMaxTweets] = useState("2000");
   const [since, setSince] = useState("");
   const [until, setUntil] = useState("");
   const [useLlm, setUseLlm] = useState(false);
+  const [model, setModel] = useState("");
   const [evaluate, setEvaluate] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
 
   const methods = options?.methods.length ? options.methods : fallbackMethods;
   const canUseLlm = options?.llm_available === true;
+  const models = options?.llm_models?.length
+    ? options.llm_models
+    : options?.llm_model
+      ? [{ id: options.llm_model, label: options.llm_model }]
+      : [];
+  const selectedModel = model || options?.llm_model || "";
+  const providerName = providerLabels[options?.llm_provider ?? ""] ?? options?.llm_provider;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -66,6 +82,7 @@ export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps
       since: since || null,
       until: until || null,
       use_llm: useLlm,
+      model: useLlm && selectedModel ? selectedModel : null,
       evaluate,
     });
   }
@@ -131,12 +148,33 @@ export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps
             <strong>Refinar con IA</strong>
             <span>
               {canUseLlm
-                ? `${options?.llm_provider} · ${options?.llm_model}`
+                ? `${providerName} · ${models.find((m) => m.id === selectedModel)?.label ?? selectedModel}`
                 : "No hay un proveedor de IA disponible"}
             </span>
           </span>
           <Sparkles className="llm-sparkle" aria-hidden="true" />
         </label>
+
+        {canUseLlm && models.length > 1 && (
+          <div className="field-block">
+            <label htmlFor="model">Modelo de IA</label>
+            <select
+              id="model"
+              value={selectedModel}
+              onChange={(event) => setModel(event.target.value)}
+              disabled={!useLlm || isRunning}
+            >
+              {models.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <p className="field-hint">
+              {useLlm ? `Servido por ${providerName}.` : "Activá “Refinar con IA” para elegirlo."}
+            </p>
+          </div>
+        )}
 
         <details className="advanced-options">
           <summary>

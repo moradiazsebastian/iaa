@@ -14,13 +14,14 @@ from typing import TypeVar
 from langchain.chat_models import init_chat_model
 from pydantic import BaseModel
 
-from foco_social.config import Settings
+from foco_social.config import GROQ_BASE_URL, Settings
 from foco_social.observability import BudgetExceeded, get_tracer
 
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 CACHE_MARK = "_foco_cache_v2"  # entradas de caché que guardan también el uso de tokens
 OLLAMA_NUM_PREDICT = 2048  # tope de tokens de salida con Ollama (sobra para cualquier tarea)
+GROQ_MAX_RETRIES = 6  # reintentos ante el límite de tokens por minuto de Groq
 
 
 class LLM:
@@ -46,9 +47,20 @@ class LLM:
             kwargs.update(
                 temperature=0, seed=s.seed, num_ctx=s.llm_num_ctx, num_predict=OLLAMA_NUM_PREDICT
             )
+        provider = s.llm_provider
+        if provider == "groq":
+            # Groq expone una API compatible con OpenAI: se usa el cliente de OpenAI
+            if not s.groq_api_key:
+                raise ValueError("LLM_PROVIDER=groq requiere GROQ_API_KEY")
+            provider = "openai"
+            # El plan gratuito limita los tokens por minuto (8.000 en gpt-oss-120b): ante un
+            # 429, el cliente espera lo que indica Groq y reintenta, en vez de cortar la corrida
+            kwargs.update(
+                base_url=GROQ_BASE_URL, api_key=s.groq_api_key, max_retries=GROQ_MAX_RETRIES
+            )
         if s.llm_base_url:
             kwargs["base_url"] = s.llm_base_url
-        return init_chat_model(s.llm_model, model_provider=s.llm_provider, **kwargs)
+        return init_chat_model(s.llm_model, model_provider=provider, **kwargs)
 
     def structured(self, schema: type[T], system: str, user: str, task: str | None = None) -> T:
         """Llama al modelo y devuelve una instancia validada de `schema`.
@@ -87,8 +99,11 @@ class LLM:
 
             self.calls += 1
             log.info("LLM call #%d (%s)", self.calls, task or schema.__name__)
+            # Groq: modo estricto, para que el modelo solo pueda generar JSON que cumpla el
+            # esquema (sin él, Groq valida después y rechaza la respuesta con un error 400)
+            extra = {"strict": True} if s.llm_provider == "groq" else {}
             runnable = self._model.with_structured_output(
-                schema, method="json_schema", include_raw=True
+                schema, method="json_schema", include_raw=True, **extra
             )
             out = runnable.invoke([("system", system), ("human", user)])
             usage = getattr(out["raw"], "usage_metadata", None) or {}

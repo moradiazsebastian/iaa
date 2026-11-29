@@ -55,13 +55,17 @@ Lo que la interfaz puede ofrecer:
   "llm_available": true,
   "llm_provider": "anthropic",
   "llm_model": "claude-opus-5-5",
+  "llm_models": [{"id": "claude-opus-5-5", "label": "claude-opus-5-5"}],
   "dataset": "tweets.csv",
   "dataset_has_labels": true
 }
 ```
 
 `methods` incluye `bertopic` solo si está instalado (en Vercel no lo está).
-`llm_available` es `false` si no hay proveedor o falta la API key.
+`llm_available` es `false` si no hay proveedor o falta la API key. `llm_models` son los modelos
+que se pueden elegir, con el de `LLM_MODEL` primero: con `LLM_PROVIDER=groq`, `gpt-oss-120b` y
+`gpt-oss-20b` (`MODEL_CATALOG` en `config.py`); con otro proveedor, solo `LLM_MODEL`. El pedido
+de `POST /api/runs` acepta `"model"` con uno de esos ids; otro responde 400.
 
 ### `POST /api/runs`
 Ejecuta el agente. Pedido (solo `theme` es obligatorio):
@@ -175,8 +179,9 @@ un estado de carga.
 ## Desplegar en Vercel
 
 1. **Variables de entorno** (Project → Settings → Environment Variables):
-   `ANTHROPIC_API_KEY`, y opcionalmente `LLM_MODEL`, `LLM_EFFORT`, `TOPIC_MODEL`.
-   Ollama no está disponible en Vercel.
+   para Groq (el LLM actual de la web), `LLM_PROVIDER=groq`, `LLM_MODEL=openai/gpt-oss-120b` y
+   `GROQ_API_KEY`; el modelo se elige en el formulario. Para Claude, `ANTHROPIC_API_KEY` y
+   opcionalmente `LLM_MODEL` y `LLM_EFFORT`. Ollama no está disponible en Vercel.
 2. **Protección**: activar Deployment Protection (Vercel Authentication o contraseña) antes
    de compartir la URL. Cualquiera con acceso puede disparar llamadas al LLM con tu API key.
 3. **Límites**: una función dura como máximo 300 s en el plan Hobby (`maxDuration` en

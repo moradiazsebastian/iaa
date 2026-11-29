@@ -12,12 +12,15 @@ class Settings(BaseSettings):
         env_file=".env", env_file_encoding="utf-8", extra="ignore", populate_by_name=True
     )
 
-    llm_provider: Literal["anthropic", "openai", "google_genai", "ollama", "none"] = "anthropic"
+    llm_provider: Literal["anthropic", "openai", "google_genai", "ollama", "groq", "none"] = (
+        "anthropic"
+    )
     llm_model: str = "claude-opus-5-5"
     llm_effort: Literal["low", "medium", "high"] | None = "low"
     llm_cache: bool = True
     llm_base_url: str | None = None  # p. ej. un servidor Ollama en otra máquina
     llm_num_ctx: int = 16384  # ventana de contexto para Ollama (su default es chico)
+    groq_api_key: str | None = None  # LLM_PROVIDER=groq (API compatible con OpenAI)
 
     data_path: Path = Path("data/sample/tweets.csv")
     topic_model: Literal["kmeans", "lda", "bertopic"] = "kmeans"
@@ -55,6 +58,25 @@ class Settings(BaseSettings):
     @property
     def allowed_email_set(self) -> set[str]:
         return {e.strip().lower() for e in self.allowed_emails.split(",") if e.strip()}
+
+
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+
+# Modelos que se pueden elegir desde la web, por proveedor (id para la API → nombre visible).
+# Con otro proveedor, la web ofrece solo el LLM_MODEL configurado.
+MODEL_CATALOG: dict[str, dict[str, str]] = {
+    "groq": {
+        "openai/gpt-oss-120b": "GPT-OSS 120B",
+        "openai/gpt-oss-20b": "GPT-OSS 20B",
+    },
+}
+
+
+def available_models(settings: Settings) -> dict[str, str]:
+    """Modelos elegibles con el proveedor configurado, con LLM_MODEL primero."""
+    catalog = MODEL_CATALOG.get(settings.llm_provider, {})
+    models = {settings.llm_model: catalog.get(settings.llm_model, settings.llm_model)}
+    return {**models, **catalog}
 
 
 def get_settings(**overrides) -> Settings:

@@ -11,8 +11,9 @@ proveedor:
 | Proveedor | Ajustes |
 |---|---|
 | `anthropic` | `max_tokens=16000` y `effort` (de `LLM_EFFORT`). **No** se pasa `temperature`, porque los modelos de Claude actuales la rechazan |
-| `ollama` | `temperature=0`, `seed=SEED`, `num_ctx=LLM_NUM_CTX` |
+| `ollama` | `temperature=0`, `seed=SEED`, `num_ctx=LLM_NUM_CTX` y un tope de 2048 tokens de salida (`num_predict`), para que un modelo chico no genere sin fin |
 | `openai` | valores por defecto |
+| `groq` | cliente de OpenAI con la URL de Groq y `GROQ_API_KEY`. La salida estructurada usa **modo estricto** (`strict: true`): el modelo solo puede generar JSON que cumpla el esquema. Sin él, Groq valida después y rechaza la respuesta con un error 400, algo que pasaba con `gpt-oss-20b` |
 | cualquiera | `base_url` si `LLM_BASE_URL` está definido |
 
 Con `LLM_PROVIDER=none` no se crea ningún modelo, y `enabled` es `False`. Los nodos del

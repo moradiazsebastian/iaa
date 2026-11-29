@@ -160,6 +160,38 @@ para medir la variación entre corridas.
 - Medir la cobertura dentro de `foco eval` (paso 2.3), para no calcularla aparte.
 - Probar con datos reales (Boca): el dataset de ejemplo es chico y muy regular.
 
+## 5. Proveedor `groq` para la app web · 29/11/2026
+
+**Pregunta:** ¿qué modelo de Groq conviene ofrecer en la web, y entra en los límites de Vercel
+(300 s por corrida) con el plan gratuito?
+
+**Configuración:** `LLM_PROVIDER=groq`, que usa el cliente de OpenAI con **modo estricto**.
+`foco eval`, temática "elecciones presidenciales", KMeans, con ajuste de keywords (v3), sin
+caché.
+
+| Corrida | Modelo | Profundidad | Estado | Cobertura | ARI | Llamadas | Segundos | Costo de lista |
+|---|---|---|---|---|---|---|---|---|
+| `20261129-181800` | gpt-oss-20b | 1 | **falló** sin modo estricto: Groq rechazó un JSON (error 400) | | | | | |
+| `20261129-181837` | gpt-oss-20b | 2 | ok | 75/320 (23 %) | 0,25 | 6 | 51 | USD 0,002 |
+| `20261129-181933` | gpt-oss-120b | 2 | ok | **320/320 (100 %)** | 0,43 | 19 | 240 | USD 0,013 |
+| `20261129-182708` | gpt-oss-120b | 2 | **falló**: límite de tokens por minuto (429) tras 2 reintentos | | | | | |
+| `20261129-182952` | gpt-oss-120b | 1 | ok | 256/320 (80 %) | **0,54** | 4 | 28 | USD 0,003 |
+| `20261129-183026` | gpt-oss-120b | 2 | ok, con 17 esperas por el límite | 261/320 (82 %) | 0,43 | 18 | 245 | USD 0,011 |
+
+**Conclusiones:**
+- **El modo estricto es necesario con Groq.** Sin él, `gpt-oss-20b` devolvió un JSON que no
+  cumplía el esquema y Groq cortó la corrida con un error 400.
+- **`gpt-oss-120b` es el modelo a usar:** 80–100 % de cobertura. `gpt-oss-20b` recupera
+  poco (23 %).
+- **El plan gratuito limita `gpt-oss-120b` a 8.000 tokens por minuto.** Una corrida de
+  profundidad 2 usa unos 35.000, así que espera entre llamadas: tarda unos 4 minutos, cerca
+  del límite de 300 s de Vercel. Con 2 reintentos (el valor por defecto) llegó a fallar; se
+  subieron a 6.
+- **Profundidad 1 tarda menos de 30 s** y fue la de mejor ARI.
+- Para usar profundidad 2 en la web sin riesgo de corte, hay que pasar al plan pago de Groq
+  (*Developer*, con límites más altos; ~USD 0,01 por corrida) o mover las corridas largas al
+  worker (fase 4).
+
 ---
 
 ## Verificaciones de la plataforma
