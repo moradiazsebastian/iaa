@@ -21,7 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from foco_social import __version__
 from foco_social.auth import User, current_user
-from foco_social.config import Settings, get_settings
+from foco_social.config import Settings, available_models, get_settings
 from foco_social.db import DatabaseSink, RunStore, get_engine
 from foco_social.evaluation.metrics import evaluate
 from foco_social.runner import run_analysis
@@ -62,6 +62,9 @@ class RunRequest(BaseModel):
     since: datetime | None = None
     until: datetime | None = None
     use_llm: bool = True
+    model: str | None = Field(
+        None, description="Uno de `llm_models` de /api/options; None = el modelo por defecto"
+    )
     evaluate: bool = Field(True, description="Comparar contra etiquetas manuales, si hay")
     run_id: str | None = Field(
         None,
@@ -90,11 +93,17 @@ class RunResponse(BaseModel):
     metrics: dict | None = Field(description="ARI / NMI / matched_accuracy, si hay etiquetas")
 
 
+class ModelOption(BaseModel):
+    id: str
+    label: str
+
+
 class Options(BaseModel):
     methods: list[str]
     llm_available: bool
     llm_provider: str
-    llm_model: str
+    llm_model: str = Field(description="Modelo por defecto")
+    llm_models: list[ModelOption] = Field(description="Modelos que se pueden elegir")
     dataset: str
     dataset_has_labels: bool
     history_available: bool = Field(description="Hay base de datos: se guarda el historial")
@@ -152,6 +161,7 @@ def options() -> Options:
         llm_available=_llm_available(settings),
         llm_provider=settings.llm_provider,
         llm_model=settings.llm_model,
+        llm_models=[ModelOption(id=k, label=v) for k, v in available_models(settings).items()],
         dataset=settings.data_path.name,
         dataset_has_labels=StaticSource(settings.data_path).labels() is not None,
         history_available=_store(settings) is not None,
@@ -175,6 +185,10 @@ def create_run(req: RunRequest, user: CurrentUser) -> RunResponse:
     settings = _settings(method=req.method, use_llm=req.use_llm)
     if req.use_llm and not _llm_available(settings):
         raise HTTPException(503, "No hay un LLM configurado. Reintentá con use_llm=false.")
+    if req.use_llm and req.model:
+        if req.model not in available_models(settings):
+            raise HTTPException(400, f"Modelo no disponible: {req.model}")
+        settings = settings.model_copy(update={"llm_model": req.model})
 
     run_id = req.run_id or uuid.uuid4().hex
     store = _store(settings)
@@ -352,5 +366,7 @@ def _llm_available(settings: Settings) -> bool:
     keys = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
     if settings.llm_provider == "none":
         return False
+    if settings.llm_provider == "groq":
+        return bool(settings.groq_api_key)
     key = keys.get(settings.llm_provider)
     return key is None or bool(os.environ.get(key))

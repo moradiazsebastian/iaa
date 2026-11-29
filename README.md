@@ -130,7 +130,7 @@ matched_accuracy ≈ 0.59. El LLM debería superar esta línea de base.
 
 | variable | default | |
 |---|---|---|
-| `LLM_PROVIDER` | `anthropic` | `anthropic`, `openai`, `ollama` o `none` |
+| `LLM_PROVIDER` | `anthropic` | `anthropic`, `openai`, `groq`, `ollama` o `none` |
 | `LLM_MODEL` | `claude-opus-5-5` | cualquier modelo del proveedor elegido |
 | `LLM_EFFORT` | `low` | esfuerzo de razonamiento (solo Anthropic) |
 | `LLM_CACHE` | `true` | caché en disco de respuestas del LLM (`.cache/`) |
@@ -141,7 +141,8 @@ matched_accuracy ≈ 0.59. El LLM debería superar esta línea de base.
 | `SEED` | `42` | |
 | `LANGSMITH_TRACING` | `false` | opcional: trazas en LangSmith con `LANGSMITH_API_KEY` |
 
-Para OpenAI: `pip install -e ".[openai]"`.
+Para Groq (modelos abiertos por API, con plan gratuito): `LLM_PROVIDER=groq`,
+`LLM_MODEL=openai/gpt-oss-120b` y `GROQ_API_KEY`. Es el LLM que usa la app web.
 
 ### Modelo local con Ollama
 
