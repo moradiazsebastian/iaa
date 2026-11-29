@@ -1,7 +1,7 @@
 # Documentación del código
 
 Guía de qué hace cada archivo Python del proyecto. Para instalar y ejecutar, ver el
-[README principal](../README.md).
+[README principal](../README.md). Hacia dónde va el proyecto: [roadmap.md](roadmap.md).
 
 ## Recorrido de una ejecución
 
