@@ -43,7 +43,7 @@ export function AnalysisWorkspace() {
   }
 
   return (
-    <AppShell breadcrumb="Espacio de análisis" section="new">
+    <AppShell breadcrumb="Análisis rápido" section="quick">
       <section className="hero-copy">
         <div className="hero-kicker"><span /> LABORATORIO DE CONVERSACIÓN</div>
         <h1>Encontrá las historias<br className="desktop-break" /> detrás del <em>ruido.</em></h1>

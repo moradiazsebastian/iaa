@@ -4,18 +4,25 @@ import { useState } from "react";
 import Link from "next/link";
 import useSWR from "swr";
 import { ArrowUpRight, CircleAlert, History } from "lucide-react";
-import { fetchRuns, historyErrorMessage, runsPath } from "@/lib/api";
+import { fetchHistory, historyErrorMessage, historyPath } from "@/lib/api";
 import { formatDate, formatNumber, formatUsd, statusLabels } from "@/lib/format";
 
 const PAGE_SIZE = 15;
 
-/** Corridas del equipo, la más reciente primero. */
+const historyStatusLabels: Record<string, string> = {
+  ...statusLabels,
+  draft: "Por iniciar",
+  planning: "Preparando plan",
+  awaiting_approval: "Esperando aprobación",
+  completed: "Completada",
+  rejected: "Rechazada",
+};
+
 export function RunHistory() {
   const [mine, setMine] = useState(false);
   const [page, setPage] = useState(0);
-  const { data, error, isLoading } = useSWR(runsPath(mine, page * PAGE_SIZE, PAGE_SIZE), fetchRuns, {
-    // Si hay corridas en curso, se refresca hasta que terminen
-    refreshInterval: (latest) => (latest?.runs.some((r) => r.status === "running") ? 4000 : 0),
+  const { data, error, isLoading } = useSWR(historyPath(mine, page * PAGE_SIZE, PAGE_SIZE), fetchHistory, {
+    refreshInterval: (latest) => (latest?.entries.some((r) => r.status === "running" || r.status === "planning") ? 4000 : 0),
   });
   const pageCount = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
 
@@ -23,12 +30,12 @@ export function RunHistory() {
     <section className="results-card history-card" aria-labelledby="history-title">
       <div className="results-heading">
         <div>
-          <p className="section-kicker">EQUIPO</p>
-          <h2 id="history-title">Historial de corridas</h2>
+          <h2 id="history-title">Historial de actividad</h2>
+          <p className="history-description">Tus sesiones de chat y los análisis rápidos del equipo.</p>
         </div>
-        <div className="history-filter" role="group" aria-label="Filtrar corridas">
+        <div className="history-filter" role="group" aria-label="Filtrar actividad">
           <button type="button" aria-pressed={!mine} onClick={() => { setMine(false); setPage(0); }}>Todas</button>
-          <button type="button" aria-pressed={mine} onClick={() => { setMine(true); setPage(0); }}>Mis corridas</button>
+          <button type="button" aria-pressed={mine} onClick={() => { setMine(true); setPage(0); }}>Mi actividad</button>
         </div>
       </div>
 
@@ -39,18 +46,18 @@ export function RunHistory() {
         </div>
       ) : isLoading || !data ? (
         <div className="inline-empty">Cargando el historial…</div>
-      ) : data.runs.length === 0 ? (
+      ) : data.entries.length === 0 ? (
         <div className="empty-results history-empty">
           <div className="empty-orbit" aria-hidden="true"><History /></div>
-          <h3>{mine ? "Todavía no corriste análisis." : "El equipo todavía no corrió análisis."}</h3>
-          <p>Cada análisis que se ejecute desde la web queda guardado acá, con su ejecución paso a paso.</p>
-          <Link className="text-link" href="/#nuevo-analisis">Configurar un análisis <span aria-hidden="true">↗</span></Link>
+          <h3>Todavía no hay actividad.</h3>
+          <p>Las sesiones del chat y los análisis rápidos que guardes van a aparecer acá.</p>
+          <Link className="text-link" href="/">Empezar una conversación <span aria-hidden="true">↗</span></Link>
         </div>
       ) : (
         <>
           <div className="table-scroll">
             <table className="assignment-table history-table">
-              <caption className="sr-only">Corridas del equipo</caption>
+              <caption className="sr-only">Sesiones de chat y análisis rápidos</caption>
               <thead>
                 <tr>
                   <th scope="col">Temática</th>
@@ -62,17 +69,19 @@ export function RunHistory() {
                 </tr>
               </thead>
               <tbody>
-                {data.runs.map((run) => (
-                  <tr key={run.id}>
+                {data.entries.map((run) => (
+                  <tr key={`${run.kind}-${run.id}`}>
                     <td>
-                      <Link className="history-theme" href={`/corridas/${run.id}`}>
+                      <Link className="history-theme" href={`/${run.kind === "session" ? "monitoreo" : "corridas"}/${encodeURIComponent(run.id)}`}>
                         {run.theme} <ArrowUpRight className="link-arrow" aria-hidden="true" />
                       </Link>
                       <span className="tweet-id">
-                        {run.method === "kmeans" ? "K-means" : run.method.toUpperCase()} · {run.llm ?? "sin IA"}
+                        {run.kind === "session" ? "Sesión de chat" : (
+                          `Análisis rápido · ${run.method === "kmeans" ? "K-means" : run.method?.toUpperCase() ?? ""} · ${run.llm ?? "sin IA"}`
+                        )}
                       </span>
                     </td>
-                    <td><span className={`status-chip status-${run.status}`}>{statusLabels[run.status] ?? run.status}</span></td>
+                    <td><span className={`status-chip status-${run.status}`}>{historyStatusLabels[run.status] ?? run.status}</span></td>
                     <td><span className="table-subtopic">{run.user_email ?? "—"}</span></td>
                     <td><span className="table-subtopic">{formatDate(run.created_at)}</span></td>
                     <td className="numeric">{run.n_tweets === null ? "—" : formatNumber(run.n_tweets)}</td>

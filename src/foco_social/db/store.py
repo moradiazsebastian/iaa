@@ -8,10 +8,21 @@ como `failed` con el error.
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import Engine, delete, func, insert, select, update
+from sqlalchemy import (
+    Engine,
+    String,
+    case,
+    delete,
+    func,
+    insert,
+    literal,
+    select,
+    union_all,
+    update,
+)
 from sqlalchemy.orm import Session
 
-from foco_social.db.models import AssignmentRow, Run, SpanRow, TopicRow
+from foco_social.db.models import AssignmentRow, MonitoringSessionRow, Run, SpanRow, TopicRow
 from foco_social.runner import AnalysisResult
 
 
@@ -123,6 +134,68 @@ class RunStore:
                 query.order_by(Run.created_at.desc()).limit(limit).offset(offset)
             ).all()
             return [_run_summary(r) for r in runs], total
+
+    def list_history(
+        self,
+        *,
+        user_id: str | None,
+        user_email: str | None,
+        mine: bool,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[dict[str, Any]], int]:
+        quick = select(
+            literal("quick").label("kind"),
+            Run.id,
+            Run.created_at,
+            Run.theme,
+            Run.status,
+            Run.user_email,
+            Run.method,
+            Run.llm_model.label("llm"),
+            Run.stats["n_tweets"].as_integer().label("n_tweets"),
+            Run.stats["cost_usd"].as_float().label("cost_usd"),
+        )
+        if mine and user_id is not None:
+            quick = quick.where(Run.user_id == user_id)
+
+        state = MonitoringSessionRow.state
+        session = select(
+            literal("session"),
+            MonitoringSessionRow.id,
+            MonitoringSessionRow.created_at,
+            func.coalesce(
+                state["proposal"]["scope"]["theme"].as_string(),
+                func.substr(state["messages"][0]["content"].as_string(), 1, 200),
+                "Sesión sin iniciar",
+            ),
+            state["status"].as_string(),
+            literal(user_email, type_=String()),
+            literal(None, type_=String()),
+            literal(None, type_=String()),
+            state["result"]["stats"]["n_tweets"].as_integer(),
+            case(
+                (
+                    state["result"]["trace"]["cost_complete"].as_boolean(),
+                    state["result"]["trace"]["cost_usd"].as_float(),
+                )
+            ),
+        ).where(MonitoringSessionRow.owner_id == user_id)
+
+        entries = union_all(quick, session).subquery()
+        page = (
+            select(entries)
+            .order_by(entries.c.created_at.desc(), entries.c.kind, entries.c.id)
+            .limit(limit)
+            .offset(offset)
+        )
+        with Session(self.engine) as db:
+            total = db.scalar(select(func.count()).select_from(entries)) or 0
+            items = [
+                {**item, "created_at": _iso(item["created_at"])}
+                for item in db.execute(page).mappings()
+            ]
+        return items, total
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         """La corrida completa: datos, tópicos y asignaciones (con el nombre de su tópico)."""
