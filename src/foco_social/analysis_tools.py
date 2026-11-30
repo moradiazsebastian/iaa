@@ -20,6 +20,10 @@ from foco_social.topic_models import fit_presplit, fit_topics
 log = logging.getLogger(__name__)
 
 
+class NoTweetsFound(ValueError):
+    pass
+
+
 @dataclass
 class SearchResult:
     tweets: list[Tweet]

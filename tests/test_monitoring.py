@@ -1,0 +1,158 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from foco_social import api, monitoring
+from foco_social.auth import User, current_user
+from foco_social.db import get_engine
+from foco_social.db.migrate import upgrade
+
+
+@pytest.fixture
+def client(sample_csv, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    url = f"sqlite:///{(tmp_path / 'monitoring.db').as_posix()}"
+    upgrade(url)
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setenv("DATA_PATH", str(sample_csv))
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    with TestClient(api.app) as client:
+        yield client
+    get_engine(url).dispose()
+
+
+def pilot(client, *, keywords=None):
+    state = client.post("/api/sessions", json={"use_llm": False}).json()
+    response = client.post(
+        f"/api/sessions/{state['id']}/messages",
+        json={"content": "Elecciones presidenciales", "keywords": keywords or ["debate", "voto"]},
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def decide(client, state, action, **fields):
+    return client.post(
+        f"/api/sessions/{state['id']}/decisions",
+        json={"proposal_id": state["proposal"]["id"], "action": action, **fields},
+    )
+
+
+def test_edit_requires_new_approval_and_result_survives_reconnection(client):
+    state = pilot(client)
+    assert state["status"] == "awaiting_approval" and state["result"] is None
+    get_engine(api._settings().database_url).dispose()
+    with TestClient(api.app) as reconnected:
+        assert reconnected.get(f"/api/sessions/{state['id']}").json() == state
+        scope = {**state["proposal"]["scope"], "max_tweets": 24}
+        edited = decide(reconnected, state, "edit", scope=scope).json()
+        assert edited["proposal"]["id"] != state["proposal"]["id"]
+        assert edited["status"] == "awaiting_approval" and edited["result"] is None
+        assert decide(reconnected, state, "approve").status_code == 409
+        completed = decide(reconnected, edited, "approve").json()
+    assert completed["status"] == "completed"
+    result = completed["result"]
+    assert len(result["assignments"]) == 24 and result["topics"]
+    assert decide(client, edited, "approve").json() == completed
+    assert client.get(f"/api/sessions/{state['id']}").json() == completed
+
+
+def test_rejection_and_unapproved_plan_never_search(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(monitoring, "run_analysis", lambda *a, **k: calls.append(True))
+    state = pilot(client)
+    assert decide(client, state, "reject").json()["status"] == "rejected"
+    assert decide(client, state, "approve").status_code == 409
+    assert calls == []
+
+
+def test_concurrent_approval_does_not_execute_the_same_proposal_twice(client, monkeypatch):
+    state = pilot(client)
+    entered, release = Event(), Event()
+    real_run = monitoring.run_analysis
+    calls = []
+
+    def wait_before_running(*args, **kwargs):
+        calls.append(True)
+        entered.set()
+        assert release.wait(10)
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(monitoring, "run_analysis", wait_before_running)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(decide, client, state, "approve")
+        try:
+            assert entered.wait(10)
+            duplicate = decide(client, state, "approve")
+            assert duplicate.status_code == 200
+            assert duplicate.json()["status"] == "running"
+        finally:
+            release.set()
+        assert first.result(timeout=15).json()["status"] == "completed"
+    assert calls == [True]
+
+
+def test_session_is_private_to_its_owner(client, monkeypatch):
+    owner = User(uuid4().hex, "one@example.test")
+    other = User(uuid4().hex, "two@example.test")
+    monkeypatch.setitem(api.app.dependency_overrides, current_user, lambda: owner)
+    state = pilot(client)
+    monkeypatch.setitem(api.app.dependency_overrides, current_user, lambda: other)
+    assert client.get(f"/api/sessions/{state['id']}").status_code == 404
+    assert decide(client, state, "approve").status_code == 404
+
+
+def test_approved_pilot_can_return_no_matches(client):
+    state = pilot(client, keywords=["palabra-inexistente-1234"])
+    state = decide(client, state, "approve").json()
+    assert state["status"] == "completed"
+    assert state["result"]["stats"]["status"] == "no_matches"
+    assert state["result"]["assignments"] == []
+
+
+def test_approval_rejects_changed_dataset_even_if_name_is_the_same(
+    client, sample_csv, tmp_path, monkeypatch
+):
+    state = pilot(client)
+    replacement = tmp_path / sample_csv.name
+    replacement.write_bytes(sample_csv.read_bytes())
+    monkeypatch.setenv("DATA_PATH", str(replacement))
+    assert decide(client, state, "approve").status_code == 409
+    assert client.get(f"/api/sessions/{state['id']}").json() == state
+
+
+def test_orchestrator_plans_from_message_without_search(client, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+    calls = []
+
+    class Planner:
+        def __init__(self, settings):
+            assert settings.llm_provider == "openai"
+
+        def structured(self, schema, system, user, *, task):
+            calls.append((user, task))
+            return schema(
+                theme="Debate presidencial",
+                keywords=["debate"],
+                since=None,
+                until=None,
+                reason="Identificar temas del debate.",
+            )
+
+    monkeypatch.setattr(monitoring, "LLM", Planner)
+    monkeypatch.setattr(
+        monitoring, "run_analysis", lambda *a, **k: pytest.fail("Buscó sin aprobación")
+    )
+    state = client.post("/api/sessions", json={}).json()
+    result = client.post(
+        f"/api/sessions/{state['id']}/messages", json={"content": "Quiero monitorear el debate"}
+    ).json()
+    assert calls == [("Quiero monitorear el debate", "orchestrate")]
+    assert result["status"] == "awaiting_approval"
+    assert result["proposal"]["scope"]["keywords"] == ["debate"]
+    assert result["proposal"]["models"]["label_topics"].startswith("openai:")
+    assert result["proposal"]["max_llm_calls"] > 0
