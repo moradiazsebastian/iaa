@@ -112,7 +112,8 @@ def run_analysis(
         except GraphRecursionError:
             tracer.event("recursion_limit_reached", limit=RECURSION_LIMIT)
             raise
-        status = "degraded" if tracer.budget_exceeded else "succeeded"
+        # degraded: por presupuesto o por respuestas inválidas, algún paso siguió sin el LLM
+        status = "degraded" if tracer.budget_exceeded or tracer.degraded else "succeeded"
         root.set_attributes(status=status)
         root.set_output(n_tweets=len(state["tweets"]), n_topics=len(state["topics"]))
     elapsed = time.perf_counter() - started

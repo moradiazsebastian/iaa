@@ -13,7 +13,14 @@ proveedor:
 | `anthropic` | `max_tokens=16000` y `effort` (de `LLM_EFFORT`). **No** se pasa `temperature`, porque los modelos de Claude actuales la rechazan |
 | `ollama` | `temperature=0`, `seed=SEED`, `num_ctx=LLM_NUM_CTX` y un tope de 2048 tokens de salida (`num_predict`), para que un modelo chico no genere sin fin |
 | `openai` | valores por defecto |
-| `groq` | cliente de OpenAI con la URL de Groq y `GROQ_API_KEY`. La salida estructurada usa **modo estricto** (`strict: true`): el modelo solo puede generar JSON que cumpla el esquema. Sin él, Groq valida después y rechaza la respuesta con un error 400, algo que pasaba con `gpt-oss-20b` |
+| `groq` | cliente de OpenAI con la URL de Groq y `GROQ_API_KEY`. La salida estructurada usa **modo estricto** (`strict: true`): el modelo solo puede generar JSON que cumpla el esquema. `reasoning_effort` sale de `LLM_EFFORT` (por defecto `low`) y la salida tiene un tope de 4096 tokens: gpt-oss razona antes de responder, y con el tope por defecto el razonamiento se comía los tokens y el JSON quedaba cortado. 6 reintentos ante el límite por minuto (429) |
+
+**Respuestas inválidas.** Si el proveedor rechaza la respuesta (Groq: `json_validate_failed`) o
+el modelo agota los tokens sin cerrar el JSON (`LengthFinishReasonError`), `structured` reintenta
+hasta 3 veces y después lanza `ValueError`. Los nodos no cortan la corrida por eso: las keywords
+quedan en la temática, los tópicos se nombran con términos TF-IDF y el lote de reasignación
+conserva la asignación del clustering. Cada caso deja un evento `degraded` en la traza y la
+corrida termina con estado `degraded`.
 | cualquiera | `base_url` si `LLM_BASE_URL` está definido |
 
 Con `LLM_PROVIDER=none` no se crea ningún modelo, y `enabled` es `False`. Los nodos del

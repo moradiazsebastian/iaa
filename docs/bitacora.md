@@ -192,6 +192,31 @@ caché.
   (*Developer*, con límites más altos; ~USD 0,01 por corrida) o mover las corridas largas al
   worker (fase 4).
 
+## 6. Fallas intermitentes de `gpt-oss-20b` en la web · 29/11/2026
+
+**Qué pasó:** una corrida desde la web con `gpt-oss-20b` (temática "candidatos") falló en la
+reasignación con `400 - Failed to validate JSON`, aun con el modo estricto.
+
+**Diagnóstico** (temática "candidatos", profundidad 1, sin caché):
+- **1 de cada 4 corridas** fallaba con `json_validate_failed`; el `failed_generation` llegaba
+  vacío: el modelo no generó JSON.
+- Al reintentar apareció otra falla, **2 de 8 corridas**: `LengthFinishReasonError`. En la
+  reasignación, el modelo usó **1.793 de sus 2.048 tokens de salida en razonar** y el JSON
+  quedó cortado.
+
+**Cambios:**
+- `reasoning_effort=low` (de `LLM_EFFORT`) y tope de salida de 4.096 tokens para Groq.
+- Reintento (hasta 3) cuando el proveedor rechaza la respuesta o se agotan los tokens.
+- Si aun así falla, la corrida sigue sin el LLM en ese paso y termina como `degraded`, en vez
+  de fallar entera.
+
+**Resultado después de los cambios:**
+
+| Modelo | Corridas | Bien | Tiempo | Notas |
+|---|---|---|---|---|
+| gpt-oss-20b | 6 | **6** | 25–87 s | ninguna necesitó degradar |
+| gpt-oss-120b | 6 | 5 | 6–58 s | la sexta falló por el límite por minuto (429): seis corridas seguidas agotaron los 8.000 tokens/min y los reintentos. Uso normal (una corrida a la vez) no lo alcanza |
+
 ---
 
 ## Verificaciones de la plataforma
