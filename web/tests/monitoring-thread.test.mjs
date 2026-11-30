@@ -40,3 +40,23 @@ test("legacy sessions without a stored decision still display their plan and res
     messages: [], proposal: proposal("legacy"), result,
   }).map(({ kind }) => kind), ["plan", "result"]);
 });
+
+test("text corrections and explicit approvals render in order around their plan versions", () => {
+  const turns = monitoringTurns({
+    messages: [{ content: "Programa del domingo" }],
+    superseded_plans: [proposal("old")],
+    decisions: [record("old", "edit"), record("new", "approve")],
+    proposal: proposal("new"),
+    result,
+    turns: [
+      { request: { id: "u1", proposal_id: "old", content: "Desde las 22" }, reply: "Ajusté el plan.", before_decision: true },
+      { request: { id: "u2", proposal_id: "new", content: "Aprobá" }, reply: "", before_decision: true },
+      { request: { id: "u3", proposal_id: "new", content: "¿Cuántos?" }, reply: "Cuatro.", before_decision: false },
+    ],
+  });
+  assert.deepEqual(turns.map(({ id }) => id), [
+    "message-0", "plan-old", "turn-user-u1", "turn-reply-u1", "decision-old-edit",
+    "plan-new", "turn-user-u2", "decision-new-approve", "result-new", "turn-user-u3", "turn-reply-u3",
+  ]);
+  assert.equal(turns[1].replaced, true);
+});

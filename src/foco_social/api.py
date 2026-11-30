@@ -27,6 +27,7 @@ from foco_social.evaluation.metrics import evaluate
 from foco_social.llm import LLMConfigurationError, validate_analysis_llm
 from foco_social.monitoring import (
     Decision,
+    FollowupRequest,
     MonitoringService,
     MonitoringSession,
     SessionConflict,
@@ -410,6 +411,14 @@ def send_situation(session_id: str, req: Situation, monitor: Monitor) -> Monitor
 def resolve_proposal(session_id: str, req: Decision, monitor: Monitor) -> MonitoringSession:
     try:
         return monitor.decide(session_id, req)
+    except LLMConfigurationError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@app.post("/api/sessions/{session_id}/turns")
+def send_followup(session_id: str, req: FollowupRequest, monitor: Monitor) -> MonitoringSession:
+    try:
+        return monitor.followup(session_id, req)
     except LLMConfigurationError as exc:
         raise HTTPException(503, str(exc)) from exc
 

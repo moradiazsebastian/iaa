@@ -1,5 +1,5 @@
 import { requestJson } from "@/lib/api";
-import type { Topic, TweetAssignment } from "@/lib/types";
+import type { Topic, TraceSpan, TraceSummary, TweetAssignment } from "@/lib/types";
 
 export type Classifier = "local" | "structured" | "decisions";
 export type TweetSource = "dataset" | "twitterapi";
@@ -14,6 +14,7 @@ interface LiveQuery {
 interface LiveSearchPlan {
   queries: LiveQuery[];
   max_requests: number;
+  max_request_limit?: number;
   max_cost_usd: number;
   sampled_windows: boolean;
   max_duration_seconds?: number;
@@ -49,6 +50,7 @@ export interface PilotScope {
   since: string | null;
   until: string | null;
   max_tweets: number;
+  max_download_requests?: number | null;
   source?: TweetSource;
   live_clauses?: LiveSearchClause[] | null;
   broadening_terms?: string[] | null;
@@ -63,6 +65,19 @@ export type Decision =
 export interface RecordedDecision {
   decision: Decision;
   resolved_at: string;
+}
+
+export interface FollowupRequest {
+  id: string;
+  proposal_id: string;
+  content: string;
+  time_zone: string;
+}
+
+export interface ConversationTurn {
+  request: FollowupRequest;
+  reply: string;
+  before_decision: boolean;
 }
 
 export interface PilotProposal {
@@ -108,11 +123,8 @@ export interface PilotResult {
   tweet_reviews?: TweetReview[];
   coverage?: Coverage | null;
   live_coverage?: LiveCoverage | null;
-  trace: {
-    llm_calls?: number;
-    cost_complete?: boolean;
-    cost_usd?: number;
-  };
+  trace: Omit<TraceSummary, "status" | "errors"> & { status: PilotResult["stats"]["status"] };
+  trace_spans?: TraceSpan[];
 }
 
 export interface MonitoringSession {
@@ -127,6 +139,8 @@ export interface MonitoringSession {
   error: string | null;
   review?: { reason: string; next_scope: PilotScope | null } | null;
   previous_pilots?: { proposal: PilotProposal; result: PilotResult }[];
+  turns?: ConversationTurn[];
+  superseded_plans?: PilotProposal[];
 }
 
 export const sessionPath = (id: string) => `/api/sessions/${encodeURIComponent(id)}`;
@@ -149,6 +163,13 @@ export function resolveProposal(id: string, decision: Decision) {
   return requestJson<MonitoringSession>(`${sessionPath(id)}/decisions`, {
     method: "POST",
     body: JSON.stringify(decision),
+  });
+}
+
+export function sendFollowup(id: string, request: FollowupRequest) {
+  return requestJson<MonitoringSession>(`${sessionPath(id)}/turns`, {
+    method: "POST",
+    body: JSON.stringify(request),
   });
 }
 

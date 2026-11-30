@@ -71,6 +71,24 @@ def test_rejection_and_unapproved_plan_never_search(client, monkeypatch):
     assert calls == []
 
 
+@pytest.mark.parametrize(
+    "keywords, status", [(["debate", "voto"], "succeeded"), (["inexistente1234"], "no_matches")]
+)
+def test_results_preserve_execution_steps_after_reload(client, keywords, status):
+    state = pilot(client, keywords=keywords)
+    completed = decide(client, state, "approve").json()
+    result = completed["result"]
+    assert result["trace"]["status"] == status
+    spans = result["trace_spans"]
+    assert result["trace"]["spans"] == len(spans)
+    assert {"run", "retrieve", "search"} <= {span["name"] for span in spans}
+    if status == "succeeded":
+        assert {"review_tweets", "fit.kmeans"} <= {span["name"] for span in spans}
+    assert all(span["run_id"] == state["proposal"]["id"] for span in spans)
+    assert all(not span["input"] and not span["output"] and not span["error"] for span in spans)
+    assert client.get(f"/api/sessions/{state['id']}").json()["result"]["trace_spans"] == spans
+
+
 def test_concurrent_approval_does_not_execute_the_same_proposal_twice(client, monkeypatch):
     state = pilot(client)
     entered, release = Event(), Event()
@@ -211,6 +229,257 @@ def test_live_search_requires_key_and_approval_and_never_redownloads(client, mon
     assert len(requests) == 1
     assert decide(client, followup, "approve").json()["status"] == "completed"
     assert len(requests) == 2
+
+
+def test_conversation_revises_before_approval_and_restores_turns(client, monkeypatch):
+    import json
+
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake-tweet-test")
+    initial = client.post("/api/sessions", json={"source": "twitterapi"}).json()
+    path = f"/api/sessions/{initial['id']}"
+    state = client.post(
+        f"{path}/messages",
+        json={
+            "content": "Analizá la reacción al programa",
+            "keywords": ["debate"],
+        },
+    ).json()
+    old_id = state["proposal"]["id"]
+    deadline = state["proposal"]["scope"]["until"]
+    calls = []
+    operations = []
+
+    class Planner:
+        def __init__(self, settings):
+            pass
+
+        def structured(self, schema, system, user, *, task):
+            payload = json.loads(user)
+            calls.append(payload)
+            if "desde" in payload["message"]:
+                return schema(
+                    action="revise",
+                    reply="Ajusté el comienzo de la búsqueda.",
+                    since="2026-01-30T01:00:00+00:00",
+                    until="2026-01-30T03:00:00+00:00",
+                    keywords=None,
+                    live_clauses=None,
+                )
+            assert payload["context"]["result"]["stats"]["n_tweets"] == 4
+            return schema(
+                action="reply",
+                reply="El piloto recuperó cuatro mensajes.",
+                since=None,
+                until=None,
+                keywords=None,
+                live_clauses=None,
+            )
+
+    def execute(_, session, proposal):
+        operations.append(proposal.id)
+        return monitoring.PilotResult(
+            topics=[],
+            assignments=[],
+            stats={"status": "succeeded", "n_tweets": 4},
+            trace={},
+        )
+
+    monkeypatch.setattr(monitoring, "LLM", Planner)
+    monkeypatch.setattr(monitoring.MonitoringService, "_execute", execute)
+
+    def send(content, proposal_id, request_id=None):
+        return {
+            "id": request_id or str(uuid4()),
+            "proposal_id": proposal_id,
+            "content": content,
+            "time_zone": "America/Argentina/Buenos_Aires",
+        }
+
+    edit_request = send("Aprobá, pero buscá desde las 22", old_id)
+    revised = client.post(f"{path}/turns", json=edit_request).json()
+    assert revised["status"] == "awaiting_approval" and operations == []
+    assert calls[0]["context"]["scope"]["until"] == deadline
+    assert revised["proposal"]["scope"]["since"] == "2026-01-30T01:00:00Z"
+    assert revised["superseded_plans"][0]["id"] == old_id
+    assert decide(client, state, "approve").status_code == 409
+    assert client.post(f"{path}/turns", json=send("Aprobá este plan", old_id)).status_code == 409
+    current_id = revised["proposal"]["id"]
+    approval = send("Aprobá este plan.", current_id)
+    completed = client.post(f"{path}/turns", json=approval).json()
+    assert completed["status"] == "completed" and operations == [current_id]
+    assert client.post(f"{path}/turns", json=approval).json() == completed
+    assert decide(client, revised, "approve").json() == completed
+    answered = client.post(
+        f"{path}/turns", json=send("¿Cuántos mensajes encontró el piloto?", current_id)
+    ).json()
+    assert answered["turns"][-1]["reply"] == "El piloto recuperó cuatro mensajes."
+    assert answered["turns"][-1]["before_decision"] is False
+    assert len(calls) == 2 and operations == [current_id]
+    assert client.get(path).json() == answered
+
+
+def test_conversation_accepts_aprobar_el_plan_as_explicit_approval(client, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+    state = client.post("/api/sessions", json={}).json()
+    path = f"/api/sessions/{state['id']}"
+    state = client.post(
+        f"{path}/messages", json={"content": "Debate presidencial", "keywords": ["debate"]}
+    ).json()
+    proposal_id = state["proposal"]["id"]
+    monkeypatch.setattr(
+        monitoring.MonitoringService,
+        "_followup_intent",
+        lambda *args: pytest.fail("La aprobación explícita no requiere un modelo"),
+    )
+    monkeypatch.setattr(
+        monitoring.MonitoringService,
+        "_execute",
+        lambda *args: monitoring.PilotResult(
+            topics=[], assignments=[], stats={"status": "succeeded"}, trace={}
+        ),
+    )
+    response = client.post(
+        f"{path}/turns",
+        json={"id": str(uuid4()), "proposal_id": proposal_id, "content": "aprobar el plan"},
+    )
+    assert response.status_code == 200
+    completed = response.json()
+    assert completed["status"] == "completed"
+    assert completed["decisions"][-1]["decision"]["proposal_id"] == proposal_id
+    assert completed["decisions"][-1]["decision"]["action"] == "approve"
+
+
+@pytest.mark.parametrize(
+    ("message", "action", "confirmation", "max_tweets", "expected"),
+    [
+        ("aprobado", "approve", "unconditional", None, "completed"),
+        ("ejecuta el plan", "approve", "unconditional", None, "completed"),
+        ("ok, prosigamos", "approve", "unconditional", None, "completed"),
+        ("¿Aprobar el plan?", "reply", None, None, "awaiting_approval"),
+        ("sí", "approve", "ambiguous", None, "awaiting_approval"),
+        ("ejecutalo solo si es gratis", "approve", "conditional", None, "awaiting_approval"),
+        ("aprobado, pero con 60 mensajes", "approve", "unconditional", 60, "awaiting_approval"),
+    ],
+)
+def test_conversation_executes_only_unconditional_semantic_authorization(
+    client, monkeypatch, message, action, confirmation, max_tweets, expected
+):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+    state = client.post("/api/sessions", json={}).json()
+    path = f"/api/sessions/{state['id']}"
+    state = client.post(
+        f"{path}/messages", json={"content": "Debate presidencial", "keywords": ["debate"]}
+    ).json()
+    proposal_id = state["proposal"]["id"]
+
+    def interpret(_, session, proposal, request):
+        assert request.content == message
+        return monitoring.FollowupIntent(
+            action=action,
+            confirmation=confirmation,
+            reply="Revisemos el alcance.",
+            since=None,
+            until=None,
+            keywords=None,
+            live_clauses=None,
+            max_tweets=max_tweets,
+        )
+
+    executed = []
+
+    def execute(_, session, proposal):
+        executed.append(proposal.id)
+        return monitoring.PilotResult(
+            topics=[], assignments=[], stats={"status": "succeeded"}, trace={}
+        )
+
+    monkeypatch.setattr(monitoring.MonitoringService, "_followup_intent", interpret)
+    monkeypatch.setattr(monitoring.MonitoringService, "_execute", execute)
+    request = {"id": str(uuid4()), "proposal_id": proposal_id, "content": message}
+    response = client.post(f"{path}/turns", json=request)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["status"] == expected
+    assert executed == ([proposal_id] if expected == "completed" else [])
+    if max_tweets is not None:
+        assert result["proposal"]["id"] != proposal_id
+        assert result["proposal"]["scope"]["max_tweets"] == max_tweets
+    else:
+        assert result["proposal"]["id"] == proposal_id
+    assert client.post(f"{path}/turns", json=request).json() == result
+    assert len(executed) == int(expected == "completed")
+
+
+def test_conversation_updates_download_budget_and_accepts_revised_plan(client, monkeypatch):
+    import json
+
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake-tweet-test")
+    state = client.post("/api/sessions", json={"source": "twitterapi"}).json()
+    path = f"/api/sessions/{state['id']}"
+    original = client.post(
+        f"{path}/messages", json={"content": "Reacciones al debate", "keywords": ["debate"]}
+    ).json()
+    old_id = original["proposal"]["id"]
+    executed = []
+    calls = []
+
+    class Orchestrator:
+        def __init__(self, settings):
+            pass
+
+        def structured(self, schema, system, user, *, task):
+            message = json.loads(user)
+            assert task == "orchestrate"
+            assert message["context"]["editable_limits"]["max_download_requests"] == 10
+            calls.append(message["message"])
+            return schema(
+                action="revise",
+                reply="Ajusté el límite de solicitudes.",
+                since=None,
+                until=None,
+                keywords=None,
+                live_clauses=None,
+                max_download_requests=11 if "11" in message["message"] else 8,
+            )
+
+    def execute(_, state, proposal):
+        executed.append(proposal.live_search.max_requests)
+        return monitoring.PilotResult(
+            topics=[], assignments=[], stats={"status": "succeeded"}, trace={}
+        )
+
+    monkeypatch.setattr(monitoring, "LLM", Orchestrator)
+    monkeypatch.setattr(monitoring.MonitoringService, "_execute", execute)
+
+    def turn(text, proposal_id):
+        return client.post(
+            f"{path}/turns",
+            json={
+                "id": str(uuid4()),
+                "proposal_id": proposal_id,
+                "content": text,
+            },
+        )
+
+    out_of_range = turn("Permitir hasta 11 solicitudes de descarga", old_id).json()
+    assert out_of_range["proposal"]["id"] == old_id
+    assert "1 y 10" in out_of_range["turns"][-1]["reply"]
+    revised = turn("Permitir hasta 8 solicitudes de descarga", old_id).json()
+    assert revised["status"] == "awaiting_approval" and executed == []
+    plan = revised["proposal"]
+    assert plan["id"] != old_id
+    assert plan["live_search"]["max_requests"] == 8
+    assert plan["live_search"]["max_cost_usd"] == pytest.approx(0.024)
+    assert plan["live_search"]["max_duration_seconds"] == 48
+    assert turn("Aceptar el plan", old_id).status_code == 409
+    assert turn("Aceptar el plan", plan["id"]).json()["status"] == "completed"
+    assert len(calls) == 2 and executed == [8]
 
 
 def test_approval_rejects_changed_dataset_even_if_name_is_the_same(

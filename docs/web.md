@@ -56,6 +56,7 @@ También se puede probar desde `/docs`.
 | `POST /api/sessions` | Crea una sesión. Enviá `{"use_llm": false}` para probar sin clave. |
 | `POST /api/sessions/{id}/messages` | Recibe `{"content": "Quiero monitorear el debate", "keywords": ["debate"]}`. `keywords` es opcional. Con IA y sin keywords, el perfil `orchestrate` arma la propuesta sin consultar el dataset. |
 | `GET /api/sessions/{id}` | Devuelve el estado, el mensaje, la propuesta, las decisiones y el resultado si existe. Con login, solo el dueño puede ver su sesión. |
+| `POST /api/sessions/{id}/turns` | Agrega un turno al chat. Recibe el UUID del mensaje, `proposal_id`, `content` y la zona horaria opcional `time_zone`. |
 | `POST /api/sessions/{id}/decisions` | Recibe `proposal_id` y `action` (`approve`, `edit`, `reject`). Para `edit` enviá también el `scope` completo. La edición genera otro ID; hay que aprobar esa propuesta. |
 | `POST /api/sessions/{id}/next-search` | Prepara la búsqueda que sugiere la revisión del piloto en vivo. Guarda el piloto anterior y requiere otra aprobación. |
 | `GET /api/history` | Lista paginada de sesiones propias y análisis rápidos. `mine=true` limita también los análisis rápidos a los propios cuando hay login. |
@@ -82,6 +83,13 @@ configuradas. Si esa opción no está disponible, propone **Modelo con salida es
 si la etapa tiene un modelo configurado, o **Reglas locales** en los demás casos.
 La selección se muestra antes de aprobar y puede cambiarse en **Editar plan**.
 
+También podés corregir el plan por escrito o preguntar por el resultado. Por ejemplo,
+«Buscá desde las 22» prepara una versión nueva que vuelve a quedar pendiente.
+Una confirmación inequívoca como «Aprobado», «Ejecutá el plan» u «Ok, prosigamos» aprueba
+la versión vigente usando la misma decisión que el botón. Si el mensaje pide cambios,
+la versión revisada vuelve a quedar pendiente.
+La API guarda los mensajes con la sesión y descarta aprobaciones para versiones anteriores.
+
 Los dos modos con IA revisan hasta 80 mensajes por piloto, 20 por lote. El plan permite
 especificar un aspecto para estimar sentimiento. Si la respuesta es inválida, se agota el
 presupuesto o falla una llamada a Decisions, se conservan las etiquetas locales de ese lote.
@@ -92,13 +100,15 @@ conteos de coincidencias por palabra clave antes y después del filtro.
 ### Búsqueda en vivo en X
 
 Cargá `TWITTERAPI_IO_API_KEY` en el `.env` de la raíz del repositorio y recargá la página.
-En el chat, elegí **Búsqueda en vivo en X** como fuente. Para usarla desde la API,
+El chat usa X cuando hay una clave configurada. Para usarlo directamente desde la API,
 enviá `"source": "twitterapi"` al crear la sesión o con el primer mensaje.
 
 El plan muestra las consultas exactas de Advanced Search en modo `Latest`, las fechas,
-el máximo de 80 tweets únicos y el presupuesto estimado de hasta 5 solicitudes, incluidos
-los reintentos. Con una página de hasta 20 tweets y la tarifa publicada, la estimación
-máxima es de USD 0,015 para la descarga. El orquestador usa la hora actual en la zona del
+el máximo de 80 tweets únicos y el presupuesto estimado de la descarga. Las cinco solicitudes
+predeterminadas cuestan hasta unos USD 0,015 con páginas de 20 tweets y la tarifa publicada.
+Podés pedir otro límite por chat o en **Editar plan**. Se admiten de 1 a 10 solicitudes por
+piloto. El cambio genera un plan pendiente con el costo y el tiempo recalculados.
+El orquestador usa la hora actual en la zona del
 navegador para interpretar fechas relativas y justificar el período elegido. Para un
 evento puntual prioriza unas horas alrededor del evento, o el día local si solo se conoce
 la fecha. Si el evento es reciente y no se puede fechar, propone una ventana reciente en
@@ -113,7 +123,8 @@ la misma ventana. Cada variante muestra sus tweets únicos y relevantes y cuánt
 respecto de los pilotos anteriores de esa sesión.
 
 El backend espacia las solicitudes por proceso y respeta `Retry-After` ante un 429.
-Cuenta los reintentos dentro de las 5 solicitudes y usa un presupuesto de descarga de 30 s.
+Cuenta los reintentos dentro del límite aprobado y usa un presupuesto de descarga inicial de 30 s,
+con seis segundos adicionales por cada solicitud por encima de cinco.
 `TWITTERAPI_IO_MIN_REQUEST_INTERVAL_S` vale 5,1 s por defecto. Con créditos cargados
 se puede configurar en 0,1 s para permitir hasta 10 solicitudes por segundo por proceso.
 

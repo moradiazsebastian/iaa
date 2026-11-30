@@ -5,7 +5,7 @@ import { Boxes, CircleAlert, CircleDot, Flag, Play, Search, Sparkles } from "luc
 import type { ReactNode } from "react";
 import { fetchTrace, historyErrorMessage } from "@/lib/api";
 import { formatMs, formatNumber, formatUsd, statusLabels } from "@/lib/format";
-import type { SpanKind, Trace, TraceSpan } from "@/lib/types";
+import type { SpanKind, Trace, TraceSpan, TraceSummary } from "@/lib/types";
 
 const KIND: Record<SpanKind, { icon: ReactNode; label: string }> = {
   run: { icon: <Play aria-hidden="true" />, label: "Corrida" },
@@ -36,18 +36,25 @@ export function TraceView({ runId }: { runId: string }) {
 
   if (error) return <div className="inline-empty">{historyErrorMessage(error)}</div>;
   if (isLoading || !data) return <div className="inline-empty">Cargando la ejecución…</div>;
-  if (!data.spans.length) return <div className="inline-empty">La corrida todavía no registró pasos.</div>;
+  return <TraceTimeline summary={data.summary} spans={data.spans} />;
+}
 
-  const { summary } = data;
-  const rows = flattenTree(data.spans);
-  const t0 = Math.min(...data.spans.map((s) => Date.parse(s.started_at)));
-  const tEnd = Math.max(...data.spans.map((s) => Date.parse(s.ended_at)));
+export function TraceTimeline({ summary, spans, labels }: {
+  summary: Omit<TraceSummary, "status" | "errors"> & { status: string; errors?: TraceSummary["errors"] };
+  spans: TraceSpan[];
+  labels?: Record<string, string>;
+}) {
+  if (!spans.length) return <div className="inline-empty">La corrida todavía no registró pasos.</div>;
+
+  const rows = flattenTree(spans);
+  const t0 = Math.min(...spans.map((s) => Date.parse(s.started_at)));
+  const tEnd = Math.max(...spans.map((s) => Date.parse(s.ended_at)));
   const total = Math.max(tEnd - t0, 1);
 
   return (
     <section className="trace-view" aria-label="Ejecución paso a paso">
       <div className="trace-summary">
-        <SummaryItem label="Estado" value={statusLabels[summary.status] ?? summary.status} tone={summary.status} />
+        <SummaryItem label="Estado" value={labels?.[summary.status] ?? statusLabels[summary.status] ?? summary.status} tone={summary.status} />
         <SummaryItem label="Duración" value={summary.duration_s === null ? "en curso" : formatMs(summary.duration_s * 1000)} />
         <SummaryItem label="Pasos" value={formatNumber(summary.spans)} />
         <SummaryItem
@@ -69,7 +76,7 @@ export function TraceView({ runId }: { runId: string }) {
           ))}
         </div>
       )}
-      {summary.errors.map((e) => (
+      {summary.errors?.map((e) => (
         <div className="run-alert trace-error" role="alert" key={e.span}>
           <CircleAlert aria-hidden="true" />
           <span><strong>{e.span}</strong>: {e.error}</span>
@@ -78,11 +85,12 @@ export function TraceView({ runId }: { runId: string }) {
 
       <ol className="trace-rows">
         {rows.map(({ span, depth }) => (
-          <TraceRow key={span.id} span={span} depth={depth} t0={t0} total={total} />
+          <TraceRow key={span.id} span={span} label={labels?.[span.name]} depth={depth} t0={t0} total={total} />
         ))}
       </ol>
       <p className="metrics-footnote">
-        Cada barra muestra cuándo empezó y cuánto duró el paso dentro de la corrida. Abrí un paso para ver su detalle.
+        Cada barra muestra cuándo empezó y cuánto duró el paso dentro de la corrida.
+        {spans.some((span) => spanDetails(span).length > 0) && " Abrí un paso para ver su detalle."}
       </p>
     </section>
   );
@@ -117,7 +125,7 @@ export function LiveSteps({ runId }: { runId: string }) {
 
 // --- Filas ----------------------------------------------------------------------
 
-function TraceRow({ span, depth, t0, total }: { span: TraceSpan; depth: number; t0: number; total: number }) {
+function TraceRow({ span, label, depth, t0, total }: { span: TraceSpan; label?: string; depth: number; t0: number; total: number }) {
   const offset = ((Date.parse(span.started_at) - t0) / total) * 100;
   const width = Math.max((span.duration_ms / total) * 100, 0.6);
   const details = spanDetails(span);
@@ -125,9 +133,9 @@ function TraceRow({ span, depth, t0, total }: { span: TraceSpan; depth: number; 
 
   const header = (
     <div className={`trace-row kind-${span.kind}${span.status === "error" ? " is-error" : ""}`}>
-      <div className="trace-label" style={{ paddingLeft: `${Math.min(depth, 6) * 16}px` }}>
+      <div className="trace-label" style={{ paddingLeft: `min(${depth * 16}px, var(--trace-indent-limit, 96px))` }}>
         <span className="trace-kind" title={KIND[span.kind].label}>{KIND[span.kind].icon}</span>
-        <span className="trace-name">{isEvent ? EVENT_LABELS[span.name] ?? span.name : span.name}</span>
+        <span className="trace-name">{label ?? (isEvent ? EVENT_LABELS[span.name] ?? span.name : span.name)}</span>
         {span.cache_hit && <span className="trace-badge">caché</span>}
         {span.status === "error" && <span className="trace-badge is-error">error</span>}
       </div>
