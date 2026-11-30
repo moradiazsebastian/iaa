@@ -131,10 +131,10 @@ export interface MonitoringSession {
 
 export const sessionPath = (id: string) => `/api/sessions/${encodeURIComponent(id)}`;
 
-export function createSession(useLlm: boolean, source: TweetSource = "dataset") {
+export function createSession() {
   return requestJson<MonitoringSession>("/api/sessions", {
     method: "POST",
-    body: JSON.stringify({ use_llm: useLlm, source }),
+    body: JSON.stringify({ use_llm: true, source: "auto" }),
   });
 }
 

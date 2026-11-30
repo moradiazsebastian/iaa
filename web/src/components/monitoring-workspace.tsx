@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState, useTransition, type FormEvent, type ReactNode } from "react";
+import { useId, useRef, useState, useTransition, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import useSWR from "swr";
@@ -11,10 +11,9 @@ import { MonitoringProposal } from "@/components/monitoring-proposal";
 import { TopicTree } from "@/components/topic-tree";
 import { ApiError, fetchAnalysisOptions, historyErrorMessage, requestJson } from "@/lib/api";
 import { formatNumber, formatSeconds, formatUsd } from "@/lib/format";
-import { splitKeywords, validKeywords } from "@/lib/monitoring-input";
 import {
   createSession, proposeNextSearch, resolveProposal, sendSituation, sessionPath,
-  type LiveCoverage, type MonitoringSession, type PilotResult, type RecordedDecision, type TweetSource,
+  type LiveCoverage, type MonitoringSession, type PilotResult, type RecordedDecision,
 } from "@/lib/monitoring";
 import { monitoringTurns } from "@/lib/monitoring-thread";
 
@@ -50,8 +49,6 @@ function NewMonitoringSession() {
   const { data: options, error: optionsError, mutate } = useSWR("/api/options", fetchAnalysisOptions, {
     shouldRetryOnError: false,
   });
-  const [choice, setChoice] = useState<boolean | null>(null);
-  const [source, setSource] = useState<TweetSource>("dataset");
   const [submitting, setSubmitting] = useState(false);
   const [navigating, startNavigation] = useTransition();
   const [error, setError] = useState("");
@@ -59,18 +56,18 @@ function NewMonitoringSession() {
   const [submitted, setSubmitted] = useState<string | null>(null);
   const locked = useRef(false);
   const busy = submitting || navigating;
-  const useLlm = Boolean(options?.llm_available && (choice ?? true));
+  const canStart = Boolean(options?.llm_available && options.history_available !== false && !resumeSession);
 
-  async function start(content: string, keywords: string[] | null) {
-    if (locked.current || navigating) return;
+  async function start(content: string) {
+    if (locked.current || navigating || !canStart) return;
     locked.current = true;
     setSubmitting(true);
     setSubmitted(content);
     setError("");
     let session: MonitoringSession | null = null;
     try {
-      session = await createSession(useLlm, source);
-      await sendSituation(session.id, content, keywords);
+      session = await createSession();
+      await sendSituation(session.id, content, null);
       const destination = `/monitoreo/${encodeURIComponent(session.id)}`;
       startNavigation(() => router.push(destination));
     } catch (error) {
@@ -92,26 +89,10 @@ function NewMonitoringSession() {
         </header>
         {busy && submitted && <UserTurn>{submitted}</UserTurn>}
         {options?.history_available === false && <Alert message="El servidor necesita una base de datos para guardar la sesión." />}
+        {options?.llm_available === false && <Alert message="Para preparar el plan, configurá un proveedor de IA en el servidor." />}
         {optionsError && <Alert message={monitoringError(optionsError)} />}
         {error && <Alert message={error} />}
-        {options && <SituationComposer busy={busy}
-          disabled={options.history_available === false || resumeSession !== null}
-          useLlm={useLlm} onSend={(content, keywords) => void start(content, keywords)}>
-          {options.live_search_available && (
-            <label className="chat-source-choice">
-              <span className="sr-only">Fuente</span>
-              <select value={source} disabled={busy}
-                onChange={(event) => setSource(event.target.value as TweetSource)}>
-                <option value="dataset">Dataset local</option>
-                <option value="twitterapi">Búsqueda en vivo en X</option>
-              </select>
-            </label>
-          )}
-          <label className="monitor-ai-choice">
-            <input type="checkbox" checked={useLlm} disabled={busy || !options.llm_available} onChange={(event) => setChoice(event.target.checked)} />
-            <span>Preparar el plan con IA</span>
-          </label>
-        </SituationComposer>}
+        <SituationComposer busy={busy} onSend={canStart ? (content) => void start(content) : undefined} />
         {resumeSession && <Link className="text-link" href={`/monitoreo/${encodeURIComponent(resumeSession)}`}>Abrir la sesión creada</Link>}
         {optionsError && <button className="secondary-button" type="button" onClick={() => void mutate()}>Reintentar conexión</button>}
       </section>
@@ -120,50 +101,58 @@ function NewMonitoringSession() {
 }
 
 interface ComposerProps {
-  busy: boolean;
-  disabled?: boolean;
-  useLlm: boolean;
-  onSend: (content: string, keywords: string[] | null) => void;
-  children?: ReactNode;
+  busy?: boolean;
+  hint?: string;
+  onSend?: (content: string) => void;
 }
 
-function SituationComposer({ busy, disabled, useLlm, onSend, children }: ComposerProps) {
+function SituationComposer({ busy = false, hint, onSend }: ComposerProps) {
   const [error, setError] = useState("");
+  const inputId = useId();
+  const hintId = useId();
+  const blocked = busy || !onSend;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || disabled) return;
+    if (busy || !onSend) return;
     setError("");
     const data = new FormData(event.currentTarget);
     const content = String(data.get("situation") ?? "").trim();
-    const keywords = splitKeywords(String(data.get("keywords") ?? ""));
     if (content.length < 2) {
       setError("Describí la situación para preparar el plan.");
       return;
     }
-    if (!useLlm && !validKeywords(keywords)) {
-      setError("Ingresá entre 1 y 20 palabras clave de hasta 100 caracteres.");
+    onSend(content);
+  }
+
+  function handleEnter(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (blocked || event.repeat) return;
+    const input = event.currentTarget;
+    if (event.ctrlKey || event.metaKey) {
+      const { selectionStart, selectionEnd, maxLength, value } = input;
+      if (value.length - (selectionEnd - selectionStart) < maxLength) {
+        input.setRangeText("\n", selectionStart, selectionEnd, "end");
+      }
       return;
     }
-    onSend(content, useLlm ? null : keywords);
+    input.form?.requestSubmit();
   }
 
   return (
     <form className="monitor-composer" onSubmit={submit}>
-      <label className="sr-only" htmlFor="monitor-situation">¿Qué situación querés monitorear?</label>
-      <textarea id="monitor-situation" name="situation" rows={3} required minLength={2} maxLength={2000}
-        readOnly={busy || disabled} placeholder="Ej. ¿Qué se dijo en X sobre el debate de anoche?" />
-      {!useLlm && (
-        <div className="field-block">
-          <label htmlFor="monitor-keywords">Palabras clave separadas por coma</label>
-          <input id="monitor-keywords" name="keywords" required placeholder="debate, propuestas económicas" />
-        </div>
-      )}
+      <label className="sr-only" htmlFor={inputId}>Escribí un mensaje</label>
+      <textarea id={inputId} name="situation" rows={2} required minLength={2} maxLength={2000}
+        readOnly={blocked} onKeyDown={handleEnter}
+        aria-describedby={hintId} placeholder="Escribí un mensaje…" />
       {error && <Alert message={error} />}
       <div className="chat-composer-bar">
-        {children && <div className="chat-composer-options">{children}</div>}
-        <button className="primary-button" type="submit" disabled={busy || disabled}>
-          {busy ? "Preparando plan…" : "Preparar plan"} <ArrowUp aria-hidden="true" />
+        <p className="chat-compose-hint" id={hintId}>
+          {hint ?? <> <kbd>Enter</kbd> para enviar <span aria-hidden="true">·</span> <kbd>Ctrl</kbd>+<kbd>Enter</kbd> para nueva línea</>}
+        </p>
+        <button className="primary-button" type="submit" disabled={blocked}>
+          {busy ? "Enviando…" : "Enviar"} <ArrowUp aria-hidden="true" />
         </button>
       </div>
     </form>
@@ -280,15 +269,18 @@ export function MonitoringWorkspace() {
           )}
         </section>
       )}
-      {session && (
-        <div className="chat-compose-dock">
-          {status === "draft" ? (
-            <SituationComposer busy={isLocked} useLlm={session.use_llm} onSend={(content, keywords) => {
-              void update(() => sendSituation(id, content, keywords), "planning");
-            }} />
-          ) : status && <p className="chat-compose-hint">{composerHints[status]}</p>}
-        </div>
-      )}
+      <div className="chat-compose-dock">
+        <SituationComposer
+          key={session?.status === "draft" ? "draft" : "thread"}
+          busy={action === "planning"}
+          hint={status === "draft"
+            ? session?.use_llm ? undefined : "Este borrador se creó sin IA. Iniciá una nueva sesión."
+            : status ? composerHints[status] : loadError ? "Abrí otra sesión para continuar." : "Cargando sesión…"}
+          onSend={status === "draft" && session?.use_llm && !isLocked
+            ? (content) => void update(() => sendSituation(id, content, null), "planning")
+            : undefined}
+        />
+      </div>
     </div>
   );
 }

@@ -151,6 +151,21 @@ def test_approved_pilot_can_return_no_matches(client):
     assert state["result"]["assignments"] == []
 
 
+@pytest.mark.parametrize(
+    "key, expected", [(None, "dataset"), ("", "dataset"), ("test", "twitterapi")]
+)
+def test_chat_session_resolves_automatic_source_on_the_server(client, monkeypatch, key, expected):
+    if key is None:
+        monkeypatch.delenv("TWITTERAPI_IO_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("TWITTERAPI_IO_API_KEY", key)
+    response = client.post("/api/sessions", json={"source": "auto"})
+    assert response.status_code == 201
+    state = response.json()
+    assert state["source"] == expected and state["use_llm"] is True
+    assert client.get(f"/api/sessions/{state['id']}").json()["source"] == expected
+
+
 def test_live_search_requires_key_and_approval_and_never_redownloads(client, monkeypatch):
     import httpx
 

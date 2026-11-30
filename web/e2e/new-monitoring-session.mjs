@@ -5,9 +5,13 @@ export default async function checkNewMonitoringSession(page) {
     json: { llm_available: true, history_available: true },
   }));
   await page.route("**/api/sessions", async (route) => {
+    const request = route.request().postDataJSON();
+    if (request.source !== "auto" || request.use_llm !== true) {
+      throw new Error("La sesión del chat debe usar IA y resolver la fuente en el servidor.");
+    }
     const id = String(++created);
     const session = {
-      id, use_llm: route.request().postDataJSON().use_llm, status: "draft",
+      id, use_llm: request.use_llm, status: "draft",
       messages: [], proposal: null, error: null, result: null,
     };
     sessions.set(id, session);
@@ -30,18 +34,31 @@ export default async function checkNewMonitoringSession(page) {
     await route.fulfill({ json: session });
   });
 
-  const situation = page.getByRole("textbox", { name: /Qué situación/ });
-  const prepare = page.getByRole("button", { name: "Preparar plan", exact: true });
+  const situation = page.getByRole("textbox", { name: "Escribí un mensaje" });
+  const prepare = page.getByRole("button", { name: "Enviar", exact: true });
   const edit = page.getByRole("button", { name: "Editar plan", exact: true });
   await page.goto("http://127.0.0.1:3000/");
-  await situation.fill("Quiero monitorear el debate presidencial.");
-  await prepare.click();
+  await situation.fill("Quiero monitorear el debate.");
+  await situation.press("End");
+  await situation.press("Control+Enter");
+  if (!(await situation.inputValue()).endsWith("\n") || created !== 0) {
+    throw new Error("Ctrl+Enter debe insertar una línea sin enviar.");
+  }
+  await situation.pressSequentially("Solo las reacciones.");
+  await situation.press("Enter");
   await edit.click();
+  if (!(await situation.isVisible()) || await situation.isEditable()) {
+    throw new Error("El campo debe seguir visible al revisar un plan.");
+  }
+  if (sessions.get("1").messages[0].content !== "Quiero monitorear el debate.\nSolo las reacciones.") {
+    throw new Error("Enter debe enviar el mensaje y conservar el salto de línea.");
+  }
   await page.getByRole("button", { name: "Guardar cambios" }).waitFor();
   await page.getByRole("link", { name: "Nueva sesión" }).click();
+  await page.getByRole("heading", { name: "¿Qué conversación querés entender?" }).waitFor();
   await situation.waitFor();
   await prepare.waitFor({ timeout: 5000 });
-  if (!(await prepare.isEnabled()) || !(await page.getByRole("checkbox", { name: "Preparar el plan con IA" }).isEnabled())) {
+  if (!(await prepare.isEnabled()) || !(await situation.isEditable())) {
     throw new Error("Los controles de la nueva sesión quedaron bloqueados.");
   }
   if (await situation.inputValue()) throw new Error("La nueva sesión conservó el mensaje anterior.");
