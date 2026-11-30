@@ -43,6 +43,32 @@ Antes de abrir un pull request que toque `web/`: `pnpm lint && pnpm build`. La C
 
 ## Endpoints
 
+### Sesiones de monitoreo
+
+El piloto separa planificación, aprobación y ejecución. Requiere una base configurada
+con la migración `0005` (`foco db upgrade`). Usa el dataset local de `DATA_PATH`.
+Se puede probar desde `/docs`. La interfaz de chat se agrega en el próximo incremento.
+
+| Pedido | Qué hace |
+|---|---|
+| `POST /api/sessions` | Crea una sesión. Enviá `{"use_llm": false}` para probar sin clave. |
+| `POST /api/sessions/{id}/messages` | Recibe `{"content": "Quiero monitorear el debate", "keywords": ["debate"]}`. `keywords` es opcional. Con IA y sin keywords, el perfil `orchestrate` arma la propuesta sin consultar el dataset. |
+| `GET /api/sessions/{id}` | Devuelve el estado, el mensaje, la propuesta, las decisiones y el resultado si existe. Con login, solo el dueño puede ver su sesión. |
+| `POST /api/sessions/{id}/decisions` | Recibe `proposal_id` y `action` (`approve`, `edit`, `reject`). Para `edit` enviá también el `scope` completo. La edición genera otro ID; hay que aprobar esa propuesta. |
+
+La propuesta muestra términos, fechas, dataset, máximo de tweets (hasta 300),
+modelos de análisis y cantidad máxima de llamadas lógicas al LLM. El presupuesto
+opcional `MAX_COST_USD` conserva la semántica estimada de las corridas actuales.
+El piloto usa KMeans con un nivel y hasta tres tópicos. Un resultado vacío se registra
+como `completed`, con `result.stats.status = "no_matches"`.
+
+La espera de aprobación se guarda como estado en la base y no mantiene una petición
+abierta. La aprobación reclama la propuesta de forma atómica antes de lanzar el grafo
+actual. Repetir una aprobación devuelve el estado guardado. La ejecución del piloto
+todavía ocurre dentro de esa petición. Si el proceso se corta durante una operación,
+la sesión guarda su último estado y no vuelve a ejecutar por un reintento. La
+recuperación de operaciones en curso queda para el worker.
+
 ### `GET /api/health`
 `{"status": "ok", "version": "0.1.0"}`
 

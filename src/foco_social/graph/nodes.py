@@ -4,7 +4,13 @@ import logging
 from datetime import datetime
 
 from foco_social import prompts
-from foco_social.analysis_tools import TopicClusterer, count_hits, format_tweet, search_tweets
+from foco_social.analysis_tools import (
+    NoTweetsFound,
+    TopicClusterer,
+    count_hits,
+    format_tweet,
+    search_tweets,
+)
 from foco_social.clustering import SPANISH_STOPWORDS, frequent_terms
 from foco_social.config import Settings
 from foco_social.graph.state import AgentState, PendingSplit
@@ -207,7 +213,7 @@ class Nodes:
         )
         tweets = result.tweets
         if not tweets:
-            raise ValueError(f"No se encontraron mensajes para las keywords {state['keywords']}")
+            raise NoTweetsFound(f"No se encontraron mensajes para las keywords {state['keywords']}")
         ids = [t.id for t in tweets]
         plan = state.get("keyword_plan") or KeywordPlan(source="user", final=state["keywords"])
         return {

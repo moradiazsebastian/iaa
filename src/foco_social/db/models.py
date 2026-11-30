@@ -16,6 +16,15 @@ class Base(DeclarativeBase):
     pass
 
 
+class MonitoringSessionRow(Base):
+    __tablename__ = "monitoring_sessions"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    owner_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
+    revision: Mapped[int] = mapped_column(Integer)
+    state: Mapped[dict] = mapped_column(JsonType)
+
+
 class Run(Base):
     __tablename__ = "runs"
 

@@ -25,6 +25,16 @@ from foco_social.config import Settings, available_models, get_settings
 from foco_social.db import DatabaseSink, RunStore, get_engine
 from foco_social.evaluation.metrics import evaluate
 from foco_social.llm import LLMConfigurationError, validate_analysis_llm
+from foco_social.monitoring import (
+    Decision,
+    MonitoringService,
+    MonitoringSession,
+    SessionConflict,
+    SessionCreate,
+    SessionNotFound,
+    SessionStore,
+    Situation,
+)
 from foco_social.runner import run_analysis
 from foco_social.schemas import KeywordPlan, Topic
 from foco_social.sources import StaticSource
@@ -320,6 +330,54 @@ def delete_run(run_id: str, user: CurrentUser) -> None:
     if run["user_id"] and (user is None or run["user_id"] != user.id):
         raise HTTPException(403, "Solo quien ejecutó la corrida puede borrarla")
     store.delete_run(run_id)
+
+
+# --- Sesiones de monitoreo ------------------------------------------------------
+
+
+def _monitoring(user: CurrentUser) -> MonitoringService:
+    settings = _settings()
+    if not settings.database_url:
+        raise HTTPException(503, "El monitoreo requiere una base de datos configurada.")
+    store = SessionStore(get_engine(settings.database_url), user.id if user else None)
+    return MonitoringService(store, settings)
+
+
+Monitor = Annotated[MonitoringService, Depends(_monitoring)]
+
+
+@app.post("/api/sessions", status_code=201)
+def create_session(req: SessionCreate, monitor: Monitor) -> MonitoringSession:
+    return monitor.store.create(req)
+
+
+@app.get("/api/sessions/{session_id}")
+def get_session(session_id: str, monitor: Monitor) -> MonitoringSession:
+    state, _ = monitor.store.load(session_id)
+    return state
+
+
+@app.post("/api/sessions/{session_id}/messages")
+def send_situation(session_id: str, req: Situation, monitor: Monitor) -> MonitoringSession:
+    return monitor.start_plan(session_id, req)
+
+
+@app.post("/api/sessions/{session_id}/decisions")
+def resolve_proposal(session_id: str, req: Decision, monitor: Monitor) -> MonitoringSession:
+    try:
+        return monitor.decide(session_id, req)
+    except LLMConfigurationError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@app.exception_handler(SessionNotFound)
+def _session_not_found(_request, _exc: SessionNotFound) -> JSONResponse:
+    return JSONResponse(status_code=404, content={"detail": "No existe esa sesión."})
+
+
+@app.exception_handler(SessionConflict)
+def _session_conflict(_request, exc: SessionConflict) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 # --- Auxiliares -----------------------------------------------------------------
