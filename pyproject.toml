@@ -30,6 +30,7 @@ dependencies = [
 # Otros proveedores de LLM (se eligen con LLM_PROVIDER en .env). `openai` ya viene incluido;
 # el extra queda para no romper instrucciones viejas (pip install -e ".[openai]").
 openai = []
+google = ["langchain-google-genai>=4.0"]
 ollama = ["langchain-ollama>=1.0"]
 # Embeddings semánticos multilingües (descarga torch, ~1-2 GB)
 embeddings = ["sentence-transformers>=3.0"]

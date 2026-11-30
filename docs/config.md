@@ -11,10 +11,11 @@ modelo o dataset sin afectar a los demás. `.env.example` es la plantilla versio
 
 | Campo | Default | Para qué sirve |
 |---|---|---|
-| `llm_provider` | `anthropic` | `anthropic`, `openai`, `groq`, `ollama` o `none` (sin LLM) |
+| `llm_provider` | `anthropic` | `anthropic`, `openai`, `google_genai`, `groq`, `ollama` o `none` (sin LLM) |
 | `groq_api_key` | `None` | API key de Groq (`GROQ_API_KEY`), para `LLM_PROVIDER=groq` |
 | `llm_model` | `claude-opus-5-5` | nombre del modelo en el proveedor |
-| `llm_effort` | `low` | esfuerzo de razonamiento; solo lo usa Anthropic |
+| `llm_tasks` | `{}` | modelos o proveedores por etapa, ver [llm.md](llm.md#modelos-por-etapa) |
+| `llm_effort` | `low` | esfuerzo de razonamiento en Anthropic y Groq |
 | `llm_cache` | `True` | guardar las respuestas del LLM en disco (ver [llm.md](llm.md)) |
 | `llm_base_url` | `None` | URL del servidor, p. ej. Ollama en otra máquina |
 | `llm_num_ctx` | `16384` | ventana de contexto para Ollama |

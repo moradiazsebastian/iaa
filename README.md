@@ -144,6 +144,15 @@ matched_accuracy ≈ 0.59. El LLM debería superar esta línea de base.
 Para Groq (modelos abiertos por API, con plan gratuito): `LLM_PROVIDER=groq`,
 `LLM_MODEL=openai/gpt-oss-120b` y `GROQ_API_KEY`. Es el LLM que usa la app web.
 
+Para usar el proveedor que ya tenés, configurá `LLM_PROVIDER`, `LLM_MODEL` y una sola clave:
+`OPENAI_API_KEY` para `openai`, `ANTHROPIC_API_KEY` para `anthropic`, o `GOOGLE_API_KEY`
+(también `GEMINI_API_KEY`) para `google_genai`. Gemini requiere instalar el extra
+`pip install -e ".[google]"`. La CLI y la API local leen la configuración desde el entorno
+o desde `.env` en la raíz del repo.
+
+`LLM_TASKS` permite seleccionar otro modelo o proveedor para una etapa sin cambiar el resto
+de la corrida. Ver [configuración por etapa](docs/llm.md#modelos-por-etapa).
+
 ### Modelo local con Ollama
 
 `.env` no se sube al repo, así que cada integrante puede usar su propio proveedor sin

@@ -3,8 +3,21 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+Provider = Literal["anthropic", "openai", "google_genai", "ollama", "groq", "none"]
+ANALYSIS_TASKS = ("plan_keywords", "refine_keywords", "label_topics", "reassign")
+LLMTask = Literal[
+    "plan_keywords", "refine_keywords", "label_topics", "reassign", "orchestrate", "classify_tweets"
+]
+
+
+class TaskModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["anthropic", "openai", "google_genai", "ollama", "groq"] | None = None
+    model: str | None = Field(default=None, min_length=1)
 
 
 class Settings(BaseSettings):
@@ -12,14 +25,18 @@ class Settings(BaseSettings):
         env_file=".env", env_file_encoding="utf-8", extra="ignore", populate_by_name=True
     )
 
-    llm_provider: Literal["anthropic", "openai", "google_genai", "ollama", "groq", "none"] = (
-        "anthropic"
-    )
+    llm_provider: Provider = "anthropic"
     llm_model: str = "claude-opus-5-5"
     llm_effort: Literal["low", "medium", "high"] | None = "low"
     llm_cache: bool = True
     llm_base_url: str | None = None  # p. ej. un servidor Ollama en otra máquina
     llm_num_ctx: int = 16384  # ventana de contexto para Ollama (su default es chico)
+    llm_tasks: dict[LLMTask, TaskModel] = {}
+    anthropic_api_key: SecretStr | None = None
+    openai_api_key: SecretStr | None = None
+    google_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("GOOGLE_API_KEY", "GEMINI_API_KEY")
+    )
     groq_api_key: str | None = None  # LLM_PROVIDER=groq (API compatible con OpenAI)
 
     data_path: Path = Path("data/sample/tweets.csv")

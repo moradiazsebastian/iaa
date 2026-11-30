@@ -13,7 +13,7 @@ from langgraph.errors import GraphRecursionError
 
 from foco_social.config import Settings
 from foco_social.graph import build_graph
-from foco_social.llm import LLM
+from foco_social.llm import LLM, validate_analysis_llm
 from foco_social.observability import Sink, Tracer, use_tracer
 from foco_social.schemas import KeywordPlan, Topic
 from foco_social.sources import StaticSource, TweetSource
@@ -75,7 +75,9 @@ def run_analysis(
     propaga. El destino lo cierra quien lo creó.
     """
     source = source or StaticSource(settings.data_path)
-    llm = llm or LLM(settings)
+    if llm is None:
+        validate_analysis_llm(settings, keywords)
+        llm = LLM(settings)
     graph = build_graph(source, llm, settings)
     tracer = Tracer(
         run_id or uuid.uuid4().hex,
@@ -146,7 +148,29 @@ def save_run(result: AnalysisResult, settings: Settings, run_dir: Path) -> Path:
         "keywords": result.keywords,
         "keyword_plan": result.keyword_plan.model_dump() if result.keyword_plan else None,
         "stats": result.stats,
-        "settings": settings.model_dump(mode="json"),
+        "settings": settings.model_dump(
+            mode="json",
+            include={
+                "llm_provider",
+                "llm_model",
+                "llm_tasks",
+                "llm_effort",
+                "llm_cache",
+                "llm_num_ctx",
+                "data_path",
+                "topic_model",
+                "embeddings",
+                "embedding_model",
+                "max_llm_reassign",
+                "keyword_grounding",
+                "seed",
+                "trace_full_prompts",
+                "max_cost_usd",
+                "llm_prices",
+                "runs_dir",
+                "cache_dir",
+            },
+        ),
     }
     (run_dir / "config.json").write_text(json.dumps(config, indent=2, ensure_ascii=False), "utf-8")
     (run_dir / "topics.json").write_text(

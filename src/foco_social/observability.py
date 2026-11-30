@@ -261,11 +261,12 @@ class Tracer:
         """Costo en USD, o None si el modelo no está en la tabla de precios."""
         if provider in FREE_PROVIDERS:
             return 0.0
-        price = self.prices.get(model)
+        price = self.prices.get(f"{provider}:{model}", self.prices.get(model))
         if price is None:
-            if model not in self._unpriced:
-                self._unpriced.add(model)
-                log.warning("Sin precio para %s: el costo de la traza queda incompleto", model)
+            key = f"{provider}:{model}"
+            if key not in self._unpriced:
+                self._unpriced.add(key)
+                log.warning("Sin precio para %s: el costo de la traza queda incompleto", key)
             return None
         return round((tokens_in * price[0] + tokens_out * price[1]) / 1_000_000, 6)
 
