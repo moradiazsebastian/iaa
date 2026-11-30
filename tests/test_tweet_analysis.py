@@ -8,7 +8,7 @@ import pytest
 from foco_social import decisions
 from foco_social.observability import MemorySink, Tracer, use_tracer
 from foco_social.schemas import Tweet
-from foco_social.tweet_analysis import Assessment, BatchAssessment, ReviewedSource
+from foco_social.tweet_analysis import Assessment, BatchAssessment, ReviewedSource, TweetReview
 
 
 def make_tweet(tweet_id, text):
@@ -92,6 +92,31 @@ def test_invalid_batch_preserves_messages_and_bounded_calls():
     assert calls == [20, 20, 20, 20]
     assert tracer.degraded
     assert all(review.relevance == "uncertain" for review in source.reviews)
+
+
+def test_reuses_model_review_when_tweet_content_matches():
+    def structured(schema, system, evidence, **kwargs):
+        assert json.loads(evidence)["tweets"] == {"0": "Una reacción nueva al debate"}
+        return BatchAssessment(
+            tweets=[Assessment(index=0, relevance="relevant", sentiment="uncertain")]
+        )
+
+    old = make_tweet("old", "Una reacción sobre otro debate")
+    new = make_tweet("new", "Una reacción nueva al debate")
+    source = review_source([old, new], SimpleNamespace(structured=structured), "structured")
+    source.previous_reviews = {
+        old.id: TweetReview(
+            id=old.id,
+            text=old.text,
+            mentions=[],
+            hashtags=[],
+            relevance="irrelevant",
+            relevance_source="model",
+            sentiment=None,
+        ),
+    }
+    assert source.search(["debate"]) == [new]
+    assert [review.relevance for review in source.reviews] == ["irrelevant", "relevant"]
 
 
 @pytest.mark.parametrize("provider", ["openai", "google_genai"])

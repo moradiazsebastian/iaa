@@ -68,6 +68,30 @@ def test_compiles_bounded_queries_and_exposes_sampled_historical_windows():
     assert plan.queries[0].since == START and plan.queries[-1].until == END.replace(month=3)
 
 
+def test_compiles_combined_terms_and_exact_phrases_in_the_same_window():
+    clause = twitterapi.SearchClause
+    plan = twitterapi.compile_search(
+        ["ignored"],
+        START,
+        END,
+        clauses=[
+            clause(mode="all", terms=["Rebord", "América"]),
+            clause(mode="all", terms=["Rebord", "#Programa"]),
+            clause(mode="phrase", terms=["Título del programa"]),
+        ],
+    )
+    assert plan.queries[0].query.startswith(
+        '((Rebord América) OR (Rebord #Programa) OR "Título del programa") since_time:'
+    )
+    with pytest.raises(ValueError, match="sin operadores"):
+        twitterapi.compile_search(
+            ["ignored"],
+            START,
+            END,
+            clauses=[clause(mode="all", terms=["Rebord", "from:otro"])],
+        )
+
+
 def test_paginates_deduplicates_and_counts_billed_rows(monkeypatch):
     requests = mock_provider(
         monkeypatch, page([tweet(1), tweet(2)], "cursor-1"), page([tweet(2), tweet(3)])

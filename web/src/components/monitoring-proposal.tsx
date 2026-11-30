@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { Check, Pencil } from "lucide-react";
 import { formatNumber, formatUsd } from "@/lib/format";
-import type { Classifier, Decision, PilotProposal } from "@/lib/monitoring";
+import type { Classifier, Decision, LiveSearchClause, PilotProposal } from "@/lib/monitoring";
 import { editedDateTime, localDateTime, splitKeywords, validKeywords } from "@/lib/monitoring-input";
 
 function dateLabel(value: string) {
@@ -28,6 +28,7 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
   const { scope } = proposal;
+  const live = scope.source === "twitterapi";
   const maxTweets = scope.source === "twitterapi" ? 80 : 300;
   const [classifier, setClassifier] = useState<Classifier>(scope.classification ?? "local");
   const models = [...new Set(Object.values(proposal.models))];
@@ -39,6 +40,12 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
     const data = new FormData(event.currentTarget);
     const theme = String(data.get("theme") ?? "").trim();
     const keywords = splitKeywords(String(data.get("keywords") ?? ""));
+    const liveClauses: LiveSearchClause[] = String(data.get("live-clauses") ?? "").split("\n")
+      .map((line) => line.trim()).filter(Boolean).map((line) => {
+        const phrase = line.match(/^"(.+)"$/);
+        return phrase ? { mode: "phrase", terms: [phrase[1]] } : { mode: "all", terms: line.split(/\s+/) };
+      });
+    const broadeningTerms = splitKeywords(String(data.get("broadening-terms") ?? ""));
     const limit = Number(data.get("limit"));
     const from = String(data.get("since") ?? "");
     const to = String(data.get("until") ?? "");
@@ -48,6 +55,14 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
     }
     if (!Number.isInteger(limit) || limit < 12 || limit > maxTweets) {
       setError(`El límite debe estar entre 12 y ${maxTweets} mensajes.`);
+      return;
+    }
+    if (live && (liveClauses.length > 20 || liveClauses.some(({ terms }) => terms.length > 5 || !validKeywords(terms)))) {
+      setError("Usá hasta 20 alternativas, con un máximo de cinco términos por línea.");
+      return;
+    }
+    if (live && (broadeningTerms.length > 3 || broadeningTerms.some((term) => /\s/.test(term)))) {
+      setError("Usá hasta tres palabras, hashtags o menciones para ampliar la búsqueda.");
       return;
     }
     const since = editedDateTime(from, scope.since);
@@ -64,6 +79,8 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
       scope: {
         theme, keywords, max_tweets: limit, since, until, source: scope.source ?? "dataset",
         classification: classifier, sentiment_target: sentimentTarget,
+        live_clauses: liveClauses.length ? liveClauses : null,
+        broadening_terms: broadeningTerms.length ? broadeningTerms : null,
       },
     });
   }
@@ -97,6 +114,20 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
             <label htmlFor="pilot-keywords">Palabras clave</label>
             <textarea id="pilot-keywords" name="keywords" required rows={3} defaultValue={scope.keywords.join(", ")} />
           </div>
+          {live && (
+            <>
+              <div className="field-block">
+                <label htmlFor="pilot-live-clauses">Alternativas de búsqueda en X</label>
+                <textarea id="pilot-live-clauses" name="live-clauses" rows={4}
+                  defaultValue={scope.live_clauses?.map(({ mode, terms }) => mode === "phrase" ? `"${terms.join(" ")}"` : terms.join(" ")).join("\n") ?? ""} />
+                <p className="monitor-thread-note">Una alternativa por línea. Usá comillas para una frase exacta. Si lo dejás vacío, se usan las palabras clave como frases.</p>
+              </div>
+              <div className="field-block">
+                <label htmlFor="pilot-broadening-terms">Términos para una posible ampliación</label>
+                <input id="pilot-broadening-terms" name="broadening-terms" defaultValue={scope.broadening_terms?.join(", ") ?? ""} />
+              </div>
+            </>
+          )}
           <div className="field-block">
             <label htmlFor="pilot-limit">Máximo de mensajes</label>
             <input id="pilot-limit" name="limit" type="number" required min={12} max={maxTweets} defaultValue={scope.max_tweets} />

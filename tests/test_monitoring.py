@@ -243,6 +243,64 @@ def test_live_search_preserves_paid_download_when_analysis_fails(client, monkeyp
     assert failed["review"]["next_scope"] is None
 
 
+def test_live_search_proposes_broader_terms_and_counts_only_additional_tweets(client, monkeypatch):
+    import httpx
+
+    from foco_social.sources import twitterapi
+
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake-tweet-test")
+    monkeypatch.setattr(twitterapi._pacer, "wait", lambda deadline, interval: True)
+    state = client.post("/api/sessions", json={"source": "twitterapi", "use_llm": False}).json()
+    path = f"/api/sessions/{state['id']}"
+    state = client.post(
+        f"{path}/messages",
+        json={"content": "Programa de Rebord", "keywords": ["Rebord América"]},
+    ).json()
+    scope = {
+        **state["proposal"]["scope"],
+        "live_clauses": [{"mode": "all", "terms": ["Rebord", "América"]}],
+        "broadening_terms": ["Rebord"],
+    }
+    first = decide(client, state, "edit", scope=scope).json()
+    queries = []
+
+    def download(_, url, *, params, timeout):
+        queries.append(params["query"])
+        ids = ["1"] if len(queries) == 1 else ["1", "2", "3"]
+        tweets = [
+            {
+                "id": tweet_id,
+                "createdAt": scope["since"],
+                "text": "Rebord América volvió al aire" if tweet_id != "3" else "Rebord en América",
+            }
+            for tweet_id in ids
+        ]
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json={"tweets": tweets, "has_next_page": False},
+        )
+
+    monkeypatch.setattr(httpx.Client, "get", download)
+    initial = decide(client, first, "approve").json()
+    assert initial["status"] == "completed" and len(queries) == 1
+    assert initial["review"]["next_scope"]["live_clauses"] == [{"mode": "all", "terms": ["Rebord"]}]
+    followup = client.post(f"{path}/next-search").json()
+    assert followup["status"] == "awaiting_approval" and len(queries) == 1
+    second_scope = followup["proposal"]["scope"]
+    assert [second_scope[key] for key in ("since", "until")] == [
+        scope[key] for key in ("since", "until")
+    ]
+    completed = decide(client, followup, "approve").json()
+    assert completed["status"] == "completed"
+    assert queries[0].startswith("((Rebord América)) since_time:")
+    assert queries[1].startswith("(Rebord) since_time:")
+    assert queries[0].split(" since_time:")[1] == queries[1].split(" since_time:")[1]
+    coverage = completed["result"]["live_coverage"]["queries"][0]
+    assert (coverage["unique"], coverage["relevant"]) == (3, 2)
+    assert (coverage["additional_unique"], coverage["additional_relevant"]) == (2, 1)
+
+
 def test_orchestrator_plans_from_message_without_search(client, monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "fake-test")

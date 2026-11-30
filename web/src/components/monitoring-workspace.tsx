@@ -339,6 +339,8 @@ function DownloadReview({ coverage }: { coverage: LiveCoverage }) {
           {coverage.queries.map((item) => (
             <li key={item.query.query}>
               <code>{item.query.query}</code> · {queryStatuses[item.status]} · {item.received} recibidos
+              {item.unique != null && ` · ${item.unique} únicos · ${item.relevant ?? 0} relevantes`}
+              {item.additional_unique != null && ` · ${item.additional_unique} nuevos, ${item.additional_relevant ?? 0} relevantes`}
             </li>
           ))}
         </ul>

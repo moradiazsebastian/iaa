@@ -3,6 +3,7 @@ import type { Topic, TweetAssignment } from "@/lib/types";
 
 export type Classifier = "local" | "structured" | "decisions";
 export type TweetSource = "dataset" | "twitterapi";
+export type LiveSearchClause = { mode: "all" | "phrase"; terms: string[] };
 
 interface LiveQuery {
   query: string;
@@ -19,7 +20,16 @@ interface LiveSearchPlan {
 }
 
 export interface LiveCoverage {
-  queries: { query: LiveQuery; status: "pending" | "finished" | "no_progress" | "provider_error"; requests: number; received: number }[];
+  queries: {
+    query: LiveQuery;
+    status: "pending" | "finished" | "no_progress" | "provider_error";
+    requests: number;
+    received: number;
+    unique?: number | null;
+    relevant?: number | null;
+    additional_unique?: number | null;
+    additional_relevant?: number | null;
+  }[];
   requests: number;
   received: number;
   duplicates: number;
@@ -40,6 +50,8 @@ export interface PilotScope {
   until: string | null;
   max_tweets: number;
   source?: TweetSource;
+  live_clauses?: LiveSearchClause[] | null;
+  broadening_terms?: string[] | null;
   classification?: Classifier;
   sentiment_target?: string | null;
 }

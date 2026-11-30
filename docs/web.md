@@ -105,6 +105,13 @@ la fecha. Si el evento es reciente y no se puede fechar, propone una ventana rec
 horas. Los siete días quedan como valor de respaldo para monitoreo general o sin IA.
 Los períodos más largos se muestrean en ventanas de un día.
 
+Para los planes en vivo con IA, el orquestador propone alternativas combinando términos
+que pueden aparecer separados o en distinto orden. Reservá comillas para frases exactas.
+En **Editar plan**, escribí una alternativa por línea. Si el piloto incluye menos de
+12 mensajes y hay términos de ampliación, la revisión puede proponer otra consulta en
+la misma ventana. Cada variante muestra sus tweets únicos y relevantes y cuánto agregó
+respecto de los pilotos anteriores de esa sesión.
+
 El backend espacia las solicitudes por proceso y respeta `Retry-After` ante un 429.
 Cuenta los reintentos dentro de las 5 solicitudes y usa un presupuesto de descarga de 30 s.
 `TWITTERAPI_IO_MIN_REQUEST_INTERVAL_S` vale 5,1 s por defecto. Con créditos cargados

@@ -39,6 +39,7 @@ from foco_social.sources.twitterapi import (
     RECENT_WINDOW,
     LiveCoverage,
     LiveSearchPlan,
+    SearchClause,
     TwitterApiSource,
     compile_search,
 )
@@ -84,6 +85,17 @@ LIVE_TIMING_PROMPT = (
     "Explicá la elección o supuesto en period_reason."
 )
 _parse_date = TypeAdapter(AwareDatetime)
+LIVE_QUERY_PROMPT = (
+    "En live_clauses generá alternativas de consulta. Cada cláusula tiene mode y terms. "
+    "Con mode all, los términos pueden aparecer en cualquier orden y separados. "
+    "Con mode phrase, terms contiene el título, cita o expresión que debe ser literal. "
+    "Preferí combinar una entidad identificable con un término de contexto por alternativa. "
+    "Ejemplo: para un programa de Rebord en América, all [Rebord, América] y all [Rebord, programa]. "
+    "No escribas operadores ni filtros en terms. Para broadening_terms elegí hasta tres anclas "
+    "distintivas de una palabra, hashtag o mención para buscar en la misma ventana si hay pocos "
+    "resultados útiles. Evitá palabras genéricas y anclas ya usadas solas como alternativa."
+)
+MIN_USEFUL_TWEETS = 12
 
 
 class SessionCreate(BaseModel):
@@ -105,6 +117,8 @@ class PilotScope(BaseModel):
     until: AwareDatetime | None = None
     max_tweets: int = Field(100, ge=12, le=MAX_PILOT_TWEETS)
     source: Source = "dataset"
+    live_clauses: Annotated[list[SearchClause], Field(min_length=1, max_length=20)] | None = None
+    broadening_terms: Annotated[list[Keyword], Field(max_length=3)] | None = None
     classification: Classifier = "local"
     sentiment_target: Keyword | None = None
 
@@ -131,6 +145,8 @@ class LivePilotIntent(PilotIntent):
     search_kind: Literal["event", "ongoing"]
     window_hours: int | None
     period_reason: str
+    live_clauses: list[SearchClause] | None = None
+    broadening_terms: list[str] | None = None
 
 
 class Proposal(BaseModel):
@@ -401,11 +417,15 @@ class MonitoringService:
                 context = f"Ahora: {reference.isoformat()} ({zone})."
                 intent = llm.structured(
                     LivePilotIntent,
-                    f"{PLAN_PROMPT}\n{context}\n{LIVE_TIMING_PROMPT}",
+                    f"{PLAN_PROMPT}\n{context}\n{LIVE_TIMING_PROMPT}\n{LIVE_QUERY_PROMPT}",
                     message.content,
                     task="orchestrate",
                 )
                 since, until = _live_period(intent, now)
+                source_fields.update(
+                    live_clauses=intent.live_clauses or None,
+                    broadening_terms=intent.broadening_terms,
+                )
                 reason = " ".join(
                     filter(None, (intent.reason.strip(), intent.period_reason.strip()))
                 )
@@ -438,7 +458,11 @@ class MonitoringService:
             until = scope.until or datetime.now(timezone.utc).replace(microsecond=0)
             since = scope.since or until - RECENT_WINDOW
             try:
-                live_search = compile_search(scope.keywords, since, until)
+                live_search = compile_search(
+                    scope.keywords, since, until, clauses=scope.live_clauses
+                )
+                if broader := _broadened_clauses(scope):
+                    compile_search(scope.keywords, since, until, clauses=broader)
             except ValueError as exc:
                 raise SessionConflict(str(exc)) from exc
             scope = scope.model_copy(update={"since": since, "until": until})
@@ -517,7 +541,33 @@ class MonitoringService:
             sentiment_target=scope.sentiment_target,
             provider=provider,
             key=decision_key(settings, provider) if scope.classification == "decisions" else None,
+            previous_reviews={
+                review.id: review
+                for pilot in state.previous_pilots
+                if live_source is not None
+                and pilot.proposal.scope.source == scope.source
+                and pilot.proposal.scope.theme == scope.theme
+                and pilot.proposal.scope.classification == scope.classification
+                and pilot.proposal.scope.sentiment_target == scope.sentiment_target
+                and pilot.proposal.models.get("classify_tweets")
+                == proposal.models.get("classify_tweets")
+                for review in pilot.result.tweet_reviews
+                if review.relevance_source == "model"
+            },
         )
+        previous_ids = (
+            {review.id for pilot in state.previous_pilots for review in pilot.result.tweet_reviews}
+            if live_source is not None
+            else set()
+        )
+
+        def live_coverage() -> LiveCoverage | None:
+            if live_source is None:
+                return None
+            return live_source.record_relevance(
+                {review.id: review.relevance for review in source.reviews}, previous_ids
+            )
+
         try:
             result = run_analysis(
                 settings,
@@ -549,7 +599,7 @@ class MonitoringService:
                 trace=summary,
                 tweet_reviews=source.reviews,
                 coverage=source.coverage,
-                live_coverage=live_source.coverage if live_source is not None else None,
+                live_coverage=live_coverage(),
             )
         except Exception:
             if live_source is None or not live_source.coverage.requests:
@@ -565,7 +615,7 @@ class MonitoringService:
                 trace=summary,
                 tweet_reviews=source.reviews,
                 coverage=source.coverage,
-                live_coverage=live_source.coverage,
+                live_coverage=live_coverage(),
             )
         summary = summarize_trace(sink.spans)
         summary.pop("errors", None)
@@ -576,7 +626,7 @@ class MonitoringService:
             trace=summary,
             tweet_reviews=source.reviews,
             coverage=source.coverage,
-            live_coverage=live_source.coverage if live_source is not None else None,
+            live_coverage=live_coverage(),
         )
 
 
@@ -622,6 +672,19 @@ def _live_period(intent: LivePilotIntent, now: datetime) -> tuple[datetime, date
     return since.astimezone(timezone.utc), until.astimezone(timezone.utc)
 
 
+def _broadened_clauses(scope: PilotScope) -> list[SearchClause]:
+    standalone = {
+        clause.terms[0].casefold()
+        for clause in scope.live_clauses or []
+        if len(clause.terms) == 1 and len(clause.terms[0].split()) == 1
+    }
+    return [
+        SearchClause(mode="all", terms=[term])
+        for term in dict.fromkeys(scope.broadening_terms or [])
+        if len(term.split()) == 1 and term.casefold() not in standalone
+    ]
+
+
 def _review_live_search(proposal: Proposal, result: PilotResult) -> SearchReview | None:
     coverage = result.live_coverage
     scope = proposal.scope
@@ -660,6 +723,15 @@ def _review_live_search(proposal: Proposal, result: PilotResult) -> SearchReview
             next_scope=scope.model_copy(update={"until": half_window})
             if (half_window - scope.since).total_seconds() >= 1
             else scope,
+        )
+    if (
+        result.coverage
+        and result.coverage.included < MIN_USEFUL_TWEETS
+        and (broader := _broadened_clauses(scope))
+    ):
+        return SearchReview(
+            reason=f"El piloto incluyó {result.coverage.included} mensajes. Propongo ampliar los términos dentro del mismo período.",
+            next_scope=scope.model_copy(update={"live_clauses": broader, "broadening_terms": None}),
         )
     if result.coverage and (
         result.coverage.retrieved == 0 or result.coverage.included * 2 < result.coverage.retrieved

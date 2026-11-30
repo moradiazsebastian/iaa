@@ -7,10 +7,10 @@ from email.utils import parsedate_to_datetime
 from math import ceil
 from threading import Lock
 from time import monotonic, sleep
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from foco_social.config import DEFAULT_TWITTERAPI_REQUEST_INTERVAL_S
 from foco_social.schemas import Tweet
@@ -24,6 +24,13 @@ PRICE_PER_ROW = 0.00015
 RECENT_WINDOW = timedelta(days=7)
 TRANSIENT_STATUS = {500, 502, 503, 504}
 QueryStatus = Literal["pending", "finished", "no_progress", "provider_error"]
+SearchTerm = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+_TOKEN = re.compile(r"[#@]?[^\W]+(?:[-'’][^\W]+)*")
+
+
+class SearchClause(BaseModel):
+    mode: Literal["all", "phrase"]
+    terms: Annotated[list[SearchTerm], Field(min_length=1, max_length=5)]
 
 
 class LiveQuery(BaseModel):
@@ -45,6 +52,10 @@ class QueryCoverage(BaseModel):
     status: QueryStatus = "pending"
     requests: int = 0
     received: int = 0
+    unique: int | None = None
+    relevant: int | None = None
+    additional_unique: int | None = None
+    additional_relevant: int | None = None
 
 
 class LiveCoverage(BaseModel):
@@ -103,26 +114,43 @@ def _retry_delay(header: str | None, interval: float) -> float:
     return max(interval, DEFAULT_TWITTERAPI_REQUEST_INTERVAL_S)
 
 
-def compile_search(keywords: list[str], since: datetime, until: datetime) -> LiveSearchPlan:
+def _render_clause(clause: SearchClause) -> str:
+    if clause.mode == "phrase":
+        phrase = " ".join(re.sub(r'["\\]', " ", " ".join(clause.terms)).split())
+        if not phrase:
+            raise ValueError("La frase exacta está vacía.")
+        return f'"{phrase}"'
+    terms = " ".join(clause.terms).split()
+    if len(terms) > 5:
+        raise ValueError("Usá hasta cinco términos por alternativa.")
+    if any(not _TOKEN.fullmatch(term) or term.upper() in {"OR", "AND", "NOT"} for term in terms):
+        raise ValueError("Usá una línea por alternativa, sin operadores dentro de los términos.")
+    return terms[0] if len(terms) == 1 else f"({' '.join(terms)})"
+
+
+def compile_search(
+    keywords: list[str],
+    since: datetime,
+    until: datetime,
+    *,
+    clauses: list[SearchClause] | None = None,
+) -> LiveSearchPlan:
     since = since.astimezone(timezone.utc).replace(microsecond=0)
     until = until.astimezone(timezone.utc).replace(microsecond=0)
     start, end = int(since.timestamp()), int(until.timestamp())
     if end <= start:
         raise ValueError("La búsqueda en vivo necesita un período de al menos un segundo.")
     suffix = f" since_time:{start} until_time:{end}"
-    terms = list(
-        dict.fromkeys(
-            f'"{term}"'
-            for keyword in keywords
-            if (term := " ".join(re.sub(r'["\\]', " ", keyword).split()))
-        )
-    )
+    alternatives = clauses or [SearchClause(mode="phrase", terms=[keyword]) for keyword in keywords]
+    terms = list(dict.fromkeys(_render_clause(clause) for clause in alternatives))
     if not terms:
         raise ValueError("Ingresá al menos un término de búsqueda válido.")
     groups: list[str] = []
     current: list[str] = []
     for term in terms:
-        if len(f"({' OR '.join([*current, term])}){suffix}") > 512:
+        if len(f"({term}){suffix}") > 512:
+            raise ValueError("Una alternativa supera el límite de búsqueda de 512 caracteres.")
+        if current and len(f"({' OR '.join([*current, term])}){suffix}") > 512:
             groups.append(" OR ".join(current))
             current = []
         current.append(term)
@@ -162,7 +190,19 @@ class TwitterApiSource:
         self.plan = plan
         self.min_request_interval = min_request_interval
         self.coverage = LiveCoverage(queries=[QueryCoverage(query=query) for query in plan.queries])
+        self._query_ids: list[set[str]] = [set() for _ in plan.queries]
         self._tweets: list[Tweet] | None = None
+
+    def record_relevance(self, labels: dict[str, str], previous_ids: set[str]) -> LiveCoverage:
+        credited = set(previous_ids)
+        for query, ids in zip(self.coverage.queries, self._query_ids):
+            relevant = {tweet_id for tweet_id in ids if labels.get(tweet_id) == "relevant"}
+            query.unique = len(ids)
+            query.relevant = len(relevant)
+            query.additional_unique = len(ids - credited)
+            query.additional_relevant = len(relevant - credited)
+            credited.update(ids)
+        return self.coverage
 
     def search(
         self,
@@ -261,6 +301,8 @@ class TwitterApiSource:
                         tweets[tweet.id] = tweet
                     else:
                         truncated = True
+                    if tweet.id in tweets:
+                        self._query_ids[i].add(tweet.id)
                 if not payload["has_next_page"]:
                     window.status = "finished"
                     continue

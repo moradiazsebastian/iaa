@@ -79,6 +79,7 @@ class ReviewedSource:
         sentiment_target: str | None,
         provider: str,
         key: str | None,
+        previous_reviews: dict[str, TweetReview] | None = None,
     ):
         self.source = source
         self.llm = llm
@@ -88,6 +89,7 @@ class ReviewedSource:
         self.sentiment_target = sentiment_target
         self.provider = provider
         self.key = key
+        self.previous_reviews = previous_reviews or {}
         self.reviews: list[TweetReview] = []
         self.coverage: Coverage | None = None
 
@@ -109,11 +111,22 @@ class ReviewedSource:
             if len(word.split()) > 1
         ]
         self.reviews = [self._local(tweet, phrases) for tweet in tweets]
+        reused = set()
+        for review in self.reviews:
+            prior = self.previous_reviews.get(review.id)
+            if prior and prior.text == review.text:
+                review.relevance = prior.relevance
+                review.relevance_source = prior.relevance_source
+                review.sentiment = prior.sentiment
+                reused.add(review.id)
         candidates = [
             review
             for review in self.reviews
-            if review.relevance == "uncertain"
-            or (self.sentiment_target and review.relevance == "relevant")
+            if review.id not in reused
+            and (
+                review.relevance == "uncertain"
+                or (self.sentiment_target and review.relevance == "relevant")
+            )
         ][:MAX_CLASSIFIED]
         with get_tracer().span("review_tweets", "retrieval", mode=self.mode) as span:
             if self.mode != "local":
@@ -140,6 +153,7 @@ class ReviewedSource:
                 retrieved=self.coverage.retrieved,
                 included=self.coverage.included,
                 classified=self.coverage.classified_by_model,
+                reused=len(reused),
             )
         return included
 
