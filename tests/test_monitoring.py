@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from threading import Event
 from uuid import uuid4
 
@@ -274,6 +275,111 @@ def test_orchestrator_plans_from_message_without_search(client, monkeypatch):
     assert result["proposal"]["scope"]["keywords"] == ["debate"]
     assert result["proposal"]["models"]["label_topics"].startswith("openai:")
     assert result["proposal"]["max_llm_calls"] > 0
+
+
+@pytest.mark.parametrize(
+    ("content", "search_kind", "since", "until", "hours", "expected"),
+    [
+        (
+            "¿Qué pasó en el programa del domingo?",
+            "event",
+            "2026-11-29T03:00:00Z",
+            "2026-11-30T03:00:00Z",
+            None,
+            ("2026-11-29T03:00:00Z", "2026-11-30T03:00:00Z"),
+        ),
+        (
+            "Quiero ver las reacciones al anuncio que acaba de salir",
+            "event",
+            None,
+            None,
+            4,
+            ("2026-11-30T02:08:00Z", "2026-11-30T06:08:00Z"),
+        ),
+        (
+            "Qué pasó con la interrupción reciente",
+            "event",
+            None,
+            None,
+            None,
+            ("2026-11-30T00:08:00Z", "2026-11-30T06:08:00Z"),
+        ),
+        (
+            "Seguí la conversación electoral",
+            "ongoing",
+            None,
+            None,
+            None,
+            ("2026-11-23T06:08:00Z", "2026-11-30T06:08:00Z"),
+        ),
+        (
+            "Buscá las primeras tres horas del anuncio",
+            "event",
+            "2026-11-29T21:00:00Z",
+            None,
+            3,
+            ("2026-11-29T21:00:00Z", "2026-11-30T00:00:00Z"),
+        ),
+        (
+            "Buscá solo el próximo domingo",
+            "event",
+            "2026-12-06T03:00:00Z",
+            "2026-12-07T03:00:00Z",
+            None,
+            None,
+        ),
+    ],
+)
+def test_live_orchestrator_uses_the_proposed_period_before_approval(
+    client, monkeypatch, content, search_kind, since, until, hours, expected
+):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 30, 6, 8, tzinfo=timezone.utc).astimezone(tz)
+
+    class Planner:
+        def __init__(self, settings):
+            pass
+
+        def structured(self, schema, system, user, *, task):
+            assert task == "orchestrate" and user == content
+            assert "2026-11-30T03:08:00-03:00 (America/Argentina/Buenos_Aires)" in system
+            return schema(
+                theme="Programa y reacciones",
+                keywords=["debate"],
+                since=since,
+                until=until,
+                search_kind=search_kind,
+                window_hours=hours,
+                reason="Buscar reacciones.",
+                period_reason="Ventana ajustada a la situación.",
+            )
+
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake-tweet-test")
+    monkeypatch.setattr(monitoring, "datetime", Clock)
+    monkeypatch.setattr(monitoring, "LLM", Planner)
+    monkeypatch.setattr(
+        monitoring, "run_analysis", lambda *a, **k: pytest.fail("Buscó sin aprobación")
+    )
+    state = client.post("/api/sessions", json={"source": "twitterapi"}).json()
+    result = client.post(
+        f"/api/sessions/{state['id']}/messages",
+        json={"content": content, "time_zone": "America/Argentina/Buenos_Aires"},
+    ).json()
+    if expected is None:
+        assert result["status"] == "failed" and "horas transcurridas" in result["error"]
+        return
+    assert result["status"] == "awaiting_approval"
+    proposal = result["proposal"]
+    assert (proposal["scope"]["since"], proposal["scope"]["until"]) == expected
+    assert "Ventana ajustada a la situación." in proposal["reason"]
+    assert (
+        proposal["live_search"]["queries"][0]["since"],
+        proposal["live_search"]["queries"][0]["until"],
+    ) == expected
 
 
 @pytest.mark.parametrize(

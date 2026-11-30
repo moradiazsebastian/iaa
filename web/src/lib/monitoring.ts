@@ -124,7 +124,7 @@ export function createSession(useLlm: boolean, source: TweetSource = "dataset") 
 export function sendSituation(id: string, content: string, keywords: string[] | null) {
   return requestJson<MonitoringSession>(`${sessionPath(id)}/messages`, {
     method: "POST",
-    body: JSON.stringify({ content, keywords }),
+    body: JSON.stringify({ content, keywords, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
   });
 }
 

@@ -98,9 +98,12 @@ enviá `"source": "twitterapi"` al crear la sesión o con el primer mensaje.
 El plan muestra las consultas exactas de Advanced Search en modo `Latest`, las fechas,
 el máximo de 80 tweets únicos y el presupuesto estimado de hasta 5 solicitudes, incluidos
 los reintentos. Con una página de hasta 20 tweets y la tarifa publicada, la estimación
-máxima es de USD 0,015 para la descarga. Si falta el período, se proponen siete días
-hasta el momento de preparar el plan. Los períodos más largos se muestrean en ventanas
-de un día que se muestran antes de aprobar.
+máxima es de USD 0,015 para la descarga. El orquestador usa la hora actual en la zona del
+navegador para interpretar fechas relativas y justificar el período elegido. Para un
+evento puntual prioriza unas horas alrededor del evento, o el día local si solo se conoce
+la fecha. Si el evento es reciente y no se puede fechar, propone una ventana reciente en
+horas. Los siete días quedan como valor de respaldo para monitoreo general o sin IA.
+Los períodos más largos se muestrean en ventanas de un día.
 
 El backend espacia las solicitudes por proceso y respeta `Retry-After` ante un 429.
 Cuenta los reintentos dentro de las 5 solicitudes y usa un presupuesto de descarga de 30 s.

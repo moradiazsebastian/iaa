@@ -6,8 +6,16 @@ from hashlib import sha256
 from math import ceil
 from typing import Annotated, Literal
 from uuid import uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    Field,
+    StringConstraints,
+    TypeAdapter,
+    model_validator,
+)
 from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
@@ -60,6 +68,22 @@ PLAN_PROMPT = (
     "en ISO 8601 con zona horaria UTC. Si falta un extremo, usá null en ese campo. "
     "La aprobación de la búsqueda ocurre en otro paso."
 )
+LIVE_TIMING_PROMPT = (
+    "Para la búsqueda en vivo, elegí el período más corto que cubra la situación. "
+    "Respetá las fechas y duraciones que pidió el usuario. "
+    "Marcá search_kind como event si es un episodio, emisión, anuncio o incidente puntual, "
+    "y ongoing si es seguimiento general. Usá la fecha local de referencia para resolver "
+    "expresiones como ayer, anoche o el domingo. Si el usuario habla de un evento pasado y nombra "
+    "un día de la semana, usá la ocurrencia pasada más reciente, incluso hoy si corresponde. "
+    "Si se conoce la hora concreta del evento, proponé una ventana de pocas horas para capturar "
+    "el evento y las reacciones inmediatas. Si solo se conoce el día, cubrí ese día local. "
+    "No inventes un horario ni una fecha. Devolvé los límites concretos en UTC cuando puedas "
+    "anclarlos. Si no hay un día identificable para un evento reciente, proponé una duración "
+    "en window_hours, normalmente 2 a 12 horas. Reservá hasta 168 horas para seguimiento amplio. "
+    "Si el usuario da una fecha de inicio abierta, dejá until y window_hours en null. "
+    "Explicá la elección o supuesto en period_reason."
+)
+_parse_date = TypeAdapter(AwareDatetime)
 
 
 class SessionCreate(BaseModel):
@@ -71,6 +95,7 @@ class Situation(BaseModel):
     content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=2000)]
     keywords: Keywords | None = None
     source: Source | None = None
+    time_zone: Annotated[str, StringConstraints(max_length=100)] = "UTC"
 
 
 class PilotScope(BaseModel):
@@ -100,6 +125,12 @@ class PilotIntent(BaseModel):
     since: str | None
     until: str | None
     reason: str
+
+
+class LivePilotIntent(PilotIntent):
+    search_kind: Literal["event", "ongoing"]
+    window_hours: int | None
+    period_reason: str
 
 
 class Proposal(BaseModel):
@@ -246,6 +277,9 @@ class MonitoringService:
             scope, reason = self._plan(state, message)
             state.proposal = self._proposal(state, scope, reason, select_classifier=True)
             state.status = "awaiting_approval"
+        except SessionConflict as exc:
+            state.status = "failed"
+            state.error = str(exc)
         except Exception:
             log.exception("No se pudo preparar el piloto de %s", session_id)
             state.status = "failed"
@@ -356,16 +390,37 @@ class MonitoringService:
         settings = self._run_settings(state)
         tracer = Tracer(state.id, prices=settings.llm_prices, max_cost_usd=settings.max_cost_usd)
         with use_tracer(tracer):
-            intent = LLM(settings).structured(
-                PilotIntent, PLAN_PROMPT, message.content, task="orchestrate"
-            )
+            llm = LLM(settings)
+            if message.source == "twitterapi":
+                now = datetime.now(timezone.utc).replace(microsecond=0)
+                try:
+                    zone = ZoneInfo(message.time_zone)
+                except (ValueError, ZoneInfoNotFoundError):
+                    zone = timezone.utc
+                reference = now.astimezone(zone)
+                context = f"Ahora: {reference.isoformat()} ({zone})."
+                intent = llm.structured(
+                    LivePilotIntent,
+                    f"{PLAN_PROMPT}\n{context}\n{LIVE_TIMING_PROMPT}",
+                    message.content,
+                    task="orchestrate",
+                )
+                since, until = _live_period(intent, now)
+                reason = " ".join(
+                    filter(None, (intent.reason.strip(), intent.period_reason.strip()))
+                )
+            else:
+                intent = llm.structured(
+                    PilotIntent, PLAN_PROMPT, message.content, task="orchestrate"
+                )
+                since, until, reason = intent.since, intent.until, intent.reason
         return PilotScope(
             theme=intent.theme,
             keywords=list(dict.fromkeys(intent.keywords)),
-            since=intent.since,
-            until=intent.until,
+            since=since,
+            until=until,
             **source_fields,
-        ), intent.reason
+        ), reason
 
     def _proposal(
         self,
@@ -546,6 +601,25 @@ def _classification_models(settings: Settings) -> dict[Classifier, str]:
     else:
         models["structured"] = f"{route.provider}:{route.model}"
     return models
+
+
+def _live_period(intent: LivePilotIntent, now: datetime) -> tuple[datetime, datetime]:
+    since = _parse_date.validate_python(intent.since) if intent.since else None
+    until = _parse_date.validate_python(intent.until) if intent.until else None
+    broad_hours = int(RECENT_WINDOW.total_seconds() / 3600)
+    maximum = 24 if intent.search_kind == "event" else broad_hours
+    if intent.window_hours is None:
+        hours = 6 if intent.search_kind == "event" else broad_hours
+    else:
+        hours = max(1, min(intent.window_hours, maximum))
+    duration = timedelta(hours=hours)
+    if until is None:
+        until = since + duration if since and intent.window_hours is not None else now
+    until = min(now, until)
+    since = since or until - duration
+    if since >= until:
+        raise SessionConflict("El período propuesto no tiene horas transcurridas para buscar.")
+    return since.astimezone(timezone.utc), until.astimezone(timezone.utc)
 
 
 def _review_live_search(proposal: Proposal, result: PilotResult) -> SearchReview | None:
