@@ -56,6 +56,7 @@ También se puede probar desde `/docs`.
 | `POST /api/sessions` | Crea una sesión. Enviá `{"use_llm": false}` para probar sin clave. |
 | `POST /api/sessions/{id}/messages` | Recibe `{"content": "Quiero monitorear el debate", "keywords": ["debate"]}`. `keywords` es opcional. Con IA y sin keywords, el perfil `orchestrate` arma la propuesta sin consultar el dataset. |
 | `GET /api/sessions/{id}` | Devuelve el estado, el mensaje, la propuesta, las decisiones y el resultado si existe. Con login, solo el dueño puede ver su sesión. |
+| `POST /api/sessions/{id}/turns` | Agrega un turno al chat. Recibe el UUID del mensaje, `proposal_id`, `content` y la zona horaria opcional `time_zone`. |
 | `POST /api/sessions/{id}/decisions` | Recibe `proposal_id` y `action` (`approve`, `edit`, `reject`). Para `edit` enviá también el `scope` completo. La edición genera otro ID; hay que aprobar esa propuesta. |
 | `POST /api/sessions/{id}/next-search` | Prepara la búsqueda que sugiere la revisión del piloto en vivo. Guarda el piloto anterior y requiere otra aprobación. |
 | `GET /api/history` | Lista paginada de sesiones propias y análisis rápidos. `mine=true` limita también los análisis rápidos a los propios cuando hay login. |
@@ -81,6 +82,11 @@ Un plan nuevo propone primero **API Decisions** cuando la ruta oficial y su clav
 configuradas. Si esa opción no está disponible, propone **Modelo con salida estructurada**
 si la etapa tiene un modelo configurado, o **Reglas locales** en los demás casos.
 La selección se muestra antes de aprobar y puede cambiarse en **Editar plan**.
+
+También podés corregir el plan por escrito o preguntar por el resultado. Por ejemplo,
+«Buscá desde las 22» prepara una versión nueva que vuelve a quedar pendiente.
+«Aprobá este plan» aprueba la versión vigente usando la misma decisión que el botón.
+La API guarda los mensajes con la sesión y descarta aprobaciones para versiones anteriores.
 
 Los dos modos con IA revisan hasta 80 mensajes por piloto, 20 por lote. El plan permite
 especificar un aspecto para estimar sentimiento. Si la respuesta es inválida, se agota el

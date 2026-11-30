@@ -15,7 +15,7 @@ interface Props {
   proposal: PilotProposal;
   pending: boolean;
   busy: boolean;
-  onDecision: (decision: Decision) => Promise<void>;
+  onDecision: (decision: Decision) => void;
 }
 
 const classifierLabels: Record<Classifier, string> = {

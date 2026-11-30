@@ -47,8 +47,8 @@ export default async function checkNewMonitoringSession(page) {
   await situation.pressSequentially("Solo las reacciones.");
   await situation.press("Enter");
   await edit.click();
-  if (!(await situation.isVisible()) || await situation.isEditable()) {
-    throw new Error("El campo debe seguir visible al revisar un plan.");
+  if (!(await situation.isVisible()) || !(await situation.isEditable())) {
+    throw new Error("El campo debe seguir visible y editable al revisar un plan.");
   }
   if (sessions.get("1").messages[0].content !== "Quiero monitorear el debate.\nSolo las reacciones.") {
     throw new Error("Enter debe enviar el mensaje y conservar el salto de línea.");
@@ -64,7 +64,7 @@ export default async function checkNewMonitoringSession(page) {
   if (await situation.inputValue()) throw new Error("La nueva sesión conservó el mensaje anterior.");
   await situation.fill("Quiero monitorear un segundo tema.");
   await prepare.click();
-  await page.getByText("Tema de prueba 2", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Tema de prueba 2", exact: true }).waitFor();
   if (created !== 2) throw new Error(`Se crearon ${created} sesiones, se esperaban 2.`);
   return { created, firstProposalStatus: sessions.get("1").status };
 }

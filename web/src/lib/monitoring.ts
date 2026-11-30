@@ -65,6 +65,19 @@ export interface RecordedDecision {
   resolved_at: string;
 }
 
+export interface FollowupRequest {
+  id: string;
+  proposal_id: string;
+  content: string;
+  time_zone: string;
+}
+
+export interface ConversationTurn {
+  request: FollowupRequest;
+  reply: string;
+  before_decision: boolean;
+}
+
 export interface PilotProposal {
   id: string;
   scope: PilotScope;
@@ -127,6 +140,8 @@ export interface MonitoringSession {
   error: string | null;
   review?: { reason: string; next_scope: PilotScope | null } | null;
   previous_pilots?: { proposal: PilotProposal; result: PilotResult }[];
+  turns?: ConversationTurn[];
+  superseded_plans?: PilotProposal[];
 }
 
 export const sessionPath = (id: string) => `/api/sessions/${encodeURIComponent(id)}`;
@@ -149,6 +164,13 @@ export function resolveProposal(id: string, decision: Decision) {
   return requestJson<MonitoringSession>(`${sessionPath(id)}/decisions`, {
     method: "POST",
     body: JSON.stringify(decision),
+  });
+}
+
+export function sendFollowup(id: string, request: FollowupRequest) {
+  return requestJson<MonitoringSession>(`${sessionPath(id)}/turns`, {
+    method: "POST",
+    body: JSON.stringify(request),
   });
 }
 

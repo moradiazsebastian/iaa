@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useRef, useState, useTransition, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, useTransition, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime, type ThreadMessageLike } from "@assistant-ui/react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import useSWR from "swr";
@@ -12,8 +13,8 @@ import { TopicTree } from "@/components/topic-tree";
 import { ApiError, fetchAnalysisOptions, historyErrorMessage, requestJson } from "@/lib/api";
 import { formatNumber, formatSeconds, formatUsd } from "@/lib/format";
 import {
-  createSession, proposeNextSearch, resolveProposal, sendSituation, sessionPath,
-  type LiveCoverage, type MonitoringSession, type PilotResult, type RecordedDecision,
+  createSession, proposeNextSearch, resolveProposal, sendFollowup, sendSituation, sessionPath,
+  type FollowupRequest, type LiveCoverage, type MonitoringSession, type PilotResult, type RecordedDecision,
 } from "@/lib/monitoring";
 import { monitoringTurns } from "@/lib/monitoring-thread";
 
@@ -171,11 +172,11 @@ const stateLabels: Record<MonitoringSession["status"], string> = {
 
 const composerHints: Record<Exclude<MonitoringSession["status"], "draft">, string> = {
   planning: "Preparando el plan…",
-  awaiting_approval: "Aprobá, editá o rechazá el plan en el hilo.",
+  awaiting_approval: "Podés pedir un cambio, usar el widget o escribir «Aprobá este plan».",
   running: "Ejecutando la búsqueda y el análisis…",
-  completed: "Podés revisar el resultado y las acciones disponibles en el hilo.",
-  rejected: "El plan se rechazó. Podés empezar otra sesión.",
-  failed: "Revisá el mensaje de la sesión para continuar.",
+  completed: "Preguntá por el resultado o pedí ajustar la búsqueda.",
+  rejected: "Podés pedir un plan revisado o empezar otra sesión.",
+  failed: "Revisá el error o pedí un ajuste del plan.",
 };
 
 function DecisionTurn({ record }: { record: RecordedDecision }) {
@@ -192,26 +193,30 @@ function DecisionTurn({ record }: { record: RecordedDecision }) {
 
 export function MonitoringWorkspace() {
   const { id } = useParams<{ id: string }>();
+  const [action, setAction] = useState<"planning" | "running" | "saving" | "replying" | null>(null);
   const { data: session, error: loadError, mutate } = useSWR(
     sessionPath(id), requestJson<MonitoringSession>, {
-      refreshInterval: (latest) => latest?.status === "running" || latest?.status === "planning" ? 1500 : 0,
+      refreshInterval: (latest) => action === "replying" || latest?.status === "running" || latest?.status === "planning" ? 1500 : 0,
       shouldRetryOnError: false,
     },
   );
-  const [action, setAction] = useState<"planning" | "running" | "saving" | null>(null);
   const [error, setError] = useState("");
+  const [pendingTurn, setPendingTurn] = useState<FollowupRequest | null>(null);
+  const retry = useRef<FollowupRequest | null>(null);
   const locked = useRef(false);
 
   async function update(next: () => Promise<MonitoringSession>, operation: typeof action) {
-    if (locked.current) return;
+    if (locked.current) return false;
     locked.current = true;
     setAction(operation);
     setError("");
     try {
       await mutate(await next(), { revalidate: false });
+      return true;
     } catch (err) {
       setError(monitoringError(err));
       await mutate().catch(() => undefined);
+      return false;
     } finally {
       locked.current = false;
       setAction(null);
@@ -220,23 +225,70 @@ export function MonitoringWorkspace() {
 
   const isLocked = action !== null || session?.status === "running" || session?.status === "planning";
   const status = action === "planning" || action === "running" ? action : session?.status;
+  const mayFollowUp = Boolean(session?.use_llm && session.proposal && status !== "draft");
+  const timeline = useMemo(() => {
+    const turns = session ? monitoringTurns(session) : [];
+    if (pendingTurn && !turns.some((turn) => turn.id === `turn-user-${pendingTurn.id}`)) {
+      turns.push({ kind: "message", id: `turn-user-${pendingTurn.id}`, content: pendingTurn.content });
+    }
+    return {
+      turns: new Map(turns.map((turn) => [turn.id, turn])),
+      messages: turns.map((turn): ThreadMessageLike => ({
+        id: turn.id,
+        role: turn.kind === "message" ? "user" : "assistant",
+        content: "content" in turn ? turn.content : "",
+      })),
+    };
+  }, [session, pendingTurn]);
+  const runtime = useExternalStoreRuntime({
+    messages: timeline.messages,
+    convertMessage: (message) => message,
+    isRunning: isLocked,
+    onNew: async ({ content }) => {
+      const part = content[0];
+      if (part?.type !== "text" || !session || locked.current) return;
+      if (session.status === "draft" && session.use_llm) {
+        await update(() => sendSituation(id, part.text, null), "planning");
+        return;
+      }
+      if (!mayFollowUp || !session.proposal) return;
+      const proposalId = session.proposal.id;
+      const last = retry.current;
+      const request: FollowupRequest = last?.proposal_id === proposalId && last.content === part.text
+        ? last
+        : {
+          id: crypto.randomUUID(), proposal_id: proposalId, content: part.text,
+          time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        };
+      retry.current = request;
+      setPendingTurn(request);
+      if (await update(() => sendFollowup(id, request), "replying")) retry.current = null;
+      setPendingTurn(null);
+    },
+  });
   return (
-    <div className="monitor-workspace chat-session">
+    <AssistantRuntimeProvider runtime={runtime}>
+    <ThreadPrimitive.Root className="monitor-workspace chat-session">
       <header className="monitor-heading chat-session-heading">
         <h1>{session?.proposal?.scope.theme ?? "Conversación"}</h1>
         <span className="monitor-status" role="status" aria-live="polite">
-          {action === "saving" ? "Guardando…" : status ? stateLabels[status] : loadError ? "Sesión no disponible" : "Cargando sesión…"}
+          {action === "saving" ? "Guardando…" : action === "replying" && status !== "running"
+            ? "Foco Social está respondiendo…" : status ? stateLabels[status] : loadError ? "Sesión no disponible" : "Cargando sesión…"}
         </span>
       </header>
 
       {loadError && <Alert message={monitoringError(loadError)} />}
       {error && <Alert message={error} />}
       {session && (
+        <ThreadPrimitive.Viewport asChild>
         <section className="monitor-thread" aria-label="Hilo de la conversación">
-          {monitoringTurns(session).map((turn) => {
-            if (turn.kind === "message") return <UserTurn key={turn.id}>{turn.content}</UserTurn>;
-            if (turn.kind === "decision") return <DecisionTurn key={turn.id} record={turn.record} />;
-            if (turn.kind === "result") return <FocoTurn key={turn.id}><MonitoringResults result={turn.result} /></FocoTurn>;
+          <ThreadPrimitive.Messages>{({ message }) => {
+            const turn = timeline.turns.get(message.id);
+            if (!turn) return null;
+            if (turn.kind === "message") return <UserTurn>{turn.content}</UserTurn>;
+            if (turn.kind === "reply") return <FocoTurn><p className="chat-followup">{turn.content}</p></FocoTurn>;
+            if (turn.kind === "decision") return <DecisionTurn record={turn.record} />;
+            if (turn.kind === "result") return <FocoTurn><MonitoringResults result={turn.result} /></FocoTurn>;
             const pending = turn.current && session.status === "awaiting_approval";
             const widget = (
               <MonitoringProposal proposal={turn.proposal} pending={pending} busy={isLocked}
@@ -246,14 +298,14 @@ export function MonitoringWorkspace() {
               />
             );
             return (
-              <FocoTurn key={turn.id}>
+              <FocoTurn>
                 {turn.current ? widget : <details className="chat-previous-plan">
-                  <summary>Ver plan anterior · {turn.proposal.scope.theme}</summary>
+                  <summary>{turn.replaced ? "Plan reemplazado" : "Ver plan anterior"} · {turn.proposal.scope.theme}</summary>
                   {widget}
                 </details>}
               </FocoTurn>
             );
-          })}
+          }}</ThreadPrimitive.Messages>
           {session.status === "rejected" && <p className="monitor-thread-note">El piloto no se ejecutó.</p>}
           {session.error && <Alert message={session.error} />}
           {session.review && (
@@ -268,20 +320,23 @@ export function MonitoringWorkspace() {
             </FocoTurn>
           )}
         </section>
+        </ThreadPrimitive.Viewport>
       )}
       <div className="chat-compose-dock">
         <SituationComposer
-          key={session?.status === "draft" ? "draft" : "thread"}
-          busy={action === "planning"}
-          hint={status === "draft"
-            ? session?.use_llm ? undefined : "Este borrador se creó sin IA. Iniciá una nueva sesión."
-            : status ? composerHints[status] : loadError ? "Abrí otra sesión para continuar." : "Cargando sesión…"}
-          onSend={status === "draft" && session?.use_llm && !isLocked
-            ? (content) => void update(() => sendSituation(id, content, null), "planning")
+          key={session?.status === "draft" ? "draft" : session?.turns?.at(-1)?.request.id ?? "thread"}
+          busy={action === "planning" || action === "replying"}
+          hint={session && !session.use_llm
+            ? status === "draft" ? "Este borrador se creó sin IA. Iniciá una nueva sesión." : "Usá los controles de esta sesión."
+            : status === "draft" ? undefined
+              : status ? composerHints[status] : loadError ? "Abrí otra sesión para continuar." : "Cargando sesión…"}
+          onSend={((status === "draft" && session?.use_llm) || mayFollowUp) && !isLocked
+            ? (content) => runtime.thread.append(content)
             : undefined}
         />
       </div>
-    </div>
+    </ThreadPrimitive.Root>
+    </AssistantRuntimeProvider>
   );
 }
 
