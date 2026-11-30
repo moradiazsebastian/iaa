@@ -73,29 +73,38 @@ sumar mensajes de fútbol. Detalle de cada prueba en [bitacora.md](bitacora.md).
 y las comparta entre todas las celdas.
 
 ### `retrieve`
-Llama a `source.search()`. Pone a todos los mensajes en la cola como un único elemento raíz.
-Falla si no encuentra nada.
+Llama a `search_tweets()` de `analysis_tools.py`. Guarda las coincidencias por palabra clave
+y pone a todos los mensajes en la cola como un único elemento raíz. Falla si no encuentra nada.
 
 ### `split_topic`
-Toma el primer elemento de la cola y:
+Toma el primer elemento de la cola y lo pasa a `TopicClusterer.split()`. La herramienta:
 
 1. Si tiene menos de `min_tweets_to_split` mensajes, lo descarta (queda como hoja).
 2. Agrupa con `fit_topics` (el método de `TOPIC_MODEL`; ver [topic_models.md](topic_models.md)).
-   Usa `n_topics` en el nivel 1 y `n_subtopics` en los siguientes. Si BERTopic ya calculó los
+   Recibe del nodo `n_topics` en el nivel 1 y `n_subtopics` en los siguientes. Si BERTopic ya calculó los
    subtópicos de estos mensajes (`presplit`), usa `fit_presplit` en lugar de volver a ajustar.
 3. **`_label`**: el LLM nombra y describe cada cluster. Sin LLM, el nombre son los 3 términos
    principales.
 4. **`_reassign_ambiguous`**: el LLM reclasifica los mensajes con menor `confidence`: el 15%
    menos seguro, más todos los outliers (confianza 0), hasta `MAX_LLM_REASSIGN`.
-5. Numera los clusters por tamaño (el más grande es `.1`), crea los `Topic` y actualiza
-   `assignments`.
-6. Si no se llegó a `depth`, encola cada tópico nuevo para buscar sus subtópicos.
+5. Numera los clusters por tamaño (el más grande es `.1`) y devuelve los tópicos y sus miembros.
 
-### Auxiliares
+El nodo incorpora las asignaciones al estado y, si queda profundidad, encola cada tópico nuevo.
+
+### Uso directo de las herramientas
+
+`search_tweets(source, keywords, since=..., until=..., limit=...)` devuelve los tweets y
+los conteos de coincidencias en el lote. Si no hay resultados, devuelve un lote vacío.
+`TopicClusterer(llm, settings).split(tweets, theme=...)` trabaja sobre un corpus ya
+recuperado. Devuelve un nivel de tópicos, sus miembros y asignaciones, o `None` si no
+hay una división. Para abrir un tópico concreto se puede pasar su ruta, nombre, nivel
+de los nuevos tópicos y tamaño del corpus total para calcular las proporciones.
+
+### Auxiliares de `analysis_tools.py`
 - **`_sample`**: la muestra para el LLM es mitad mensajes con más interacción y mitad al
   azar, para no sesgar hacia lo viral. El azar usa una semilla derivada del `path`, así que
   es reproducible.
-- **`_format`**: cómo ve el LLM cada mensaje: `[likes, seguidores del autor] texto`.
+- **`format_tweet`**: cómo ve el LLM cada mensaje: `[likes, seguidores del autor] texto`.
 - **`_top_by_engagement`**: los mensajes de ejemplo del reporte.
 
 ## `build.py`: el armado

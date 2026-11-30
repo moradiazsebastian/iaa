@@ -14,8 +14,8 @@ foco run --theme "..."                         cli.py
         ├─ LLM (LangChain + caché)             llm.py, prompts.py, schemas.py
         └─ grafo LangGraph                     graph/
              plan_queries → retrieve → split_topic ⟲
+                             búsqueda y agrupamiento          analysis_tools.py
                                           └─ fit_topics        topic_models.py
-                                               (KMeans / LDA / BERTopic, usa clustering.py)
    └─ save_run() → runs/<id>/
 foco eval / repro / compare → métricas         evaluation/metrics.py
 ```
@@ -36,6 +36,7 @@ foco eval / repro / compare → métricas         evaluation/metrics.py
 | `schemas.py` | Modelos de datos y esquemas de respuesta del LLM | [schemas.md](schemas.md) |
 | `topic_models.py` | Métodos de tópicos intercambiables: KMeans, LDA, BERTopic | [topic_models.md](topic_models.md) |
 | `clustering.py` | Vectorización (TF-IDF / embeddings) y KMeans | [clustering.md](clustering.md) |
+| `analysis_tools.py` | Búsqueda de tweets y división de un corpus en un nivel de tópicos | [graph.md](graph.md#uso-directo-de-las-herramientas) |
 | `graph/state.py`, `graph/nodes.py`, `graph/build.py` | El agente en LangGraph | [graph.md](graph.md) |
 | `sources/base.py`, `sources/static.py`, `sources/replay.py` | De dónde salen los mensajes | [sources.md](sources.md) |
 | `evaluation/metrics.py`, `evaluation/synthetic.py` | Métricas y dataset sintético | [evaluation.md](evaluation.md) |
