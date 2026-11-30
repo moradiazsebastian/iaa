@@ -1,11 +1,14 @@
 "use client";
 
-import { useId, useMemo, useRef, useState, useTransition, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime, type ThreadMessageLike } from "@assistant-ui/react";
+import { useId, useMemo, useRef, useState, useTransition, type KeyboardEvent, type ReactNode } from "react";
+import {
+  AssistantRuntimeProvider, ComposerPrimitive, MessagePrimitive, ThreadPrimitive,
+  useAui, useAuiState, useExternalStoreRuntime, type ThreadMessageLike,
+} from "@assistant-ui/react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import useSWR from "swr";
-import { ArrowUp, CircleAlert, Clock3 } from "lucide-react";
+import { ArrowDown, ArrowUp, CircleAlert, Clock3 } from "lucide-react";
 import { FocoMark } from "@/components/app-shell";
 import { AssignmentTable } from "@/components/assignment-table";
 import { MonitoringProposal } from "@/components/monitoring-proposal";
@@ -60,7 +63,7 @@ function NewMonitoringSession() {
   const canStart = Boolean(options?.llm_available && options.history_available !== false && !resumeSession);
 
   async function start(content: string) {
-    if (locked.current || navigating || !canStart) return;
+    if (locked.current || navigating || !canStart) return false;
     locked.current = true;
     setSubmitting(true);
     setSubmitted(content);
@@ -71,17 +74,32 @@ function NewMonitoringSession() {
       await sendSituation(session.id, content, null);
       const destination = `/monitoreo/${encodeURIComponent(session.id)}`;
       startNavigation(() => router.push(destination));
+      return true;
     } catch (error) {
       setError(monitoringError(error));
       setResumeSession(session?.id ?? null);
+      return false;
     } finally {
       setSubmitting(false);
       locked.current = false;
     }
   }
 
+  const runtime = useExternalStoreRuntime<ThreadMessageLike>({
+    messages: [],
+    convertMessage: (message) => message,
+    isRunning: busy,
+    isSendDisabled: !canStart,
+    onNew: async ({ content }) => {
+      const part = content[0];
+      if (part?.type !== "text") return;
+      const message = part.text.trim();
+      if (message.length < 2 || !(await start(message))) runtime.thread.composer.setText(part.text);
+    },
+  });
   return (
-    <div className="monitor-workspace">
+    <AssistantRuntimeProvider runtime={runtime}>
+    <ThreadPrimitive.Root className="monitor-workspace">
       <section className="chat-start" aria-label="Nueva conversación">
         <header className="monitor-heading chat-intro">
           <FocoMark />
@@ -93,70 +111,63 @@ function NewMonitoringSession() {
         {options?.llm_available === false && <Alert message="Para preparar el plan, configurá un proveedor de IA en el servidor." />}
         {optionsError && <Alert message={monitoringError(optionsError)} />}
         {error && <Alert message={error} />}
-        <SituationComposer busy={busy} onSend={canStart ? (content) => void start(content) : undefined} />
+        <SituationComposer busy={busy} readOnly={busy || !canStart} />
         {resumeSession && <Link className="text-link" href={`/monitoreo/${encodeURIComponent(resumeSession)}`}>Abrir la sesión creada</Link>}
         {optionsError && <button className="secondary-button" type="button" onClick={() => void mutate()}>Reintentar conexión</button>}
       </section>
-    </div>
+    </ThreadPrimitive.Root>
+    </AssistantRuntimeProvider>
   );
 }
 
 interface ComposerProps {
   busy?: boolean;
   hint?: string;
-  onSend?: (content: string) => void;
+  readOnly?: boolean;
 }
 
-function SituationComposer({ busy = false, hint, onSend }: ComposerProps) {
-  const [error, setError] = useState("");
+function SituationComposer({ busy = false, hint, readOnly = false }: ComposerProps) {
   const inputId = useId();
   const hintId = useId();
-  const blocked = busy || !onSend;
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy || !onSend) return;
-    setError("");
-    const data = new FormData(event.currentTarget);
-    const content = String(data.get("situation") ?? "").trim();
-    if (content.length < 2) {
-      setError("Describí la situación para preparar el plan.");
-      return;
-    }
-    onSend(content);
-  }
+  const aui = useAui();
+  const text = useAuiState((state) => state.composer.text);
 
   function handleEnter(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
-    event.preventDefault();
-    if (blocked || event.repeat) return;
     const input = event.currentTarget;
+    if (readOnly || event.repeat) {
+      event.preventDefault();
+      return;
+    }
     if (event.ctrlKey || event.metaKey) {
+      event.preventDefault();
       const { selectionStart, selectionEnd, maxLength, value } = input;
       if (value.length - (selectionEnd - selectionStart) < maxLength) {
-        input.setRangeText("\n", selectionStart, selectionEnd, "end");
+        aui.composer.setText(`${value.slice(0, selectionStart)}\n${value.slice(selectionEnd)}`, { origin: "user" });
+        requestAnimationFrame(() => input.setSelectionRange(selectionStart + 1, selectionStart + 1));
       }
       return;
     }
-    input.form?.requestSubmit();
+    if (!event.shiftKey && input.value.trim().length < 2) event.preventDefault();
   }
 
   return (
-    <form className="monitor-composer" onSubmit={submit}>
+    <ComposerPrimitive.Root className="monitor-composer">
       <label className="sr-only" htmlFor={inputId}>Escribí un mensaje</label>
-      <textarea id={inputId} name="situation" rows={2} required minLength={2} maxLength={2000}
-        readOnly={blocked} onKeyDown={handleEnter}
-        aria-describedby={hintId} placeholder="Escribí un mensaje…" />
-      {error && <Alert message={error} />}
       <div className="chat-composer-bar">
-        <p className="chat-compose-hint" id={hintId}>
-          {hint ?? <> <kbd>Enter</kbd> para enviar <span aria-hidden="true">·</span> <kbd>Ctrl</kbd>+<kbd>Enter</kbd> para nueva línea</>}
-        </p>
-        <button className="primary-button" type="submit" disabled={blocked}>
-          {busy ? "Enviando…" : "Enviar"} <ArrowUp aria-hidden="true" />
-        </button>
+        <ComposerPrimitive.Input id={inputId} minRows={1} maxRows={6} maxLength={2000}
+          readOnly={readOnly} onKeyDown={handleEnter} addAttachmentOnPaste={false}
+          cancelOnEscape={false} submitMode="enter"
+          aria-describedby={hintId} placeholder="Escribí un mensaje…" />
+        <ComposerPrimitive.Send className="chat-send-button" aria-label={busy ? "Enviando…" : "Enviar"}
+          disabled={readOnly || text.trim().length < 2}>
+          <ArrowUp aria-hidden="true" />
+        </ComposerPrimitive.Send>
       </div>
-    </form>
+      <p className="chat-compose-hint" id={hintId}>
+        {hint ?? <><kbd>Enter</kbd> para enviar <span aria-hidden="true">·</span> <kbd>Ctrl</kbd>+<kbd>Enter</kbd> para nueva línea</>}
+      </p>
+    </ComposerPrimitive.Root>
   );
 }
 
@@ -226,6 +237,7 @@ export function MonitoringWorkspace() {
   const isLocked = action !== null || session?.status === "running" || session?.status === "planning";
   const status = action === "planning" || action === "running" ? action : session?.status;
   const mayFollowUp = Boolean(session?.use_llm && session.proposal && status !== "draft");
+  const maySend = !isLocked && (Boolean(status === "draft" && session?.use_llm) || mayFollowUp);
   const timeline = useMemo(() => {
     const turns = session ? monitoringTurns(session) : [];
     if (pendingTurn && !turns.some((turn) => turn.id === `turn-user-${pendingTurn.id}`)) {
@@ -244,25 +256,32 @@ export function MonitoringWorkspace() {
     messages: timeline.messages,
     convertMessage: (message) => message,
     isRunning: isLocked,
+    isSendDisabled: !maySend,
     onNew: async ({ content }) => {
       const part = content[0];
-      if (part?.type !== "text" || !session || locked.current) return;
+      if (part?.type !== "text" || !session || locked.current || !maySend) return;
+      const text = part.text.trim();
+      if (text.length < 2) {
+        runtime.thread.composer.setText(part.text);
+        return;
+      }
       if (session.status === "draft" && session.use_llm) {
-        await update(() => sendSituation(id, part.text, null), "planning");
+        if (!(await update(() => sendSituation(id, text, null), "planning"))) runtime.thread.composer.setText(part.text);
         return;
       }
       if (!mayFollowUp || !session.proposal) return;
       const proposalId = session.proposal.id;
       const last = retry.current;
-      const request: FollowupRequest = last?.proposal_id === proposalId && last.content === part.text
+      const request: FollowupRequest = last?.proposal_id === proposalId && last.content === text
         ? last
         : {
-          id: crypto.randomUUID(), proposal_id: proposalId, content: part.text,
+          id: crypto.randomUUID(), proposal_id: proposalId, content: text,
           time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         };
       retry.current = request;
       setPendingTurn(request);
       if (await update(() => sendFollowup(id, request), "replying")) retry.current = null;
+      else runtime.thread.composer.setText(part.text);
       setPendingTurn(null);
     },
   });
@@ -285,10 +304,10 @@ export function MonitoringWorkspace() {
           <ThreadPrimitive.Messages>{({ message }) => {
             const turn = timeline.turns.get(message.id);
             if (!turn) return null;
-            if (turn.kind === "message") return <UserTurn>{turn.content}</UserTurn>;
-            if (turn.kind === "reply") return <FocoTurn><p className="chat-followup">{turn.content}</p></FocoTurn>;
-            if (turn.kind === "decision") return <DecisionTurn record={turn.record} />;
-            if (turn.kind === "result") return <FocoTurn><MonitoringResults result={turn.result} /></FocoTurn>;
+            if (turn.kind === "message") return <MessagePrimitive.Root className="chat-message-row"><UserTurn>{turn.content}</UserTurn></MessagePrimitive.Root>;
+            if (turn.kind === "reply") return <MessagePrimitive.Root className="chat-message-row"><FocoTurn><p className="chat-followup">{turn.content}</p></FocoTurn></MessagePrimitive.Root>;
+            if (turn.kind === "decision") return <MessagePrimitive.Root className="chat-message-row"><DecisionTurn record={turn.record} /></MessagePrimitive.Root>;
+            if (turn.kind === "result") return <MessagePrimitive.Root className="chat-message-row"><FocoTurn><MonitoringResults result={turn.result} /></FocoTurn></MessagePrimitive.Root>;
             const pending = turn.current && session.status === "awaiting_approval";
             const widget = (
               <MonitoringProposal proposal={turn.proposal} pending={pending} busy={isLocked}
@@ -298,12 +317,12 @@ export function MonitoringWorkspace() {
               />
             );
             return (
-              <FocoTurn>
+              <MessagePrimitive.Root className="chat-message-row"><FocoTurn>
                 {turn.current ? widget : <details className="chat-previous-plan">
                   <summary>{turn.replaced ? "Plan reemplazado" : "Ver plan anterior"} · {turn.proposal.scope.theme}</summary>
                   {widget}
                 </details>}
-              </FocoTurn>
+              </FocoTurn></MessagePrimitive.Root>
             );
           }}</ThreadPrimitive.Messages>
           {session.status === "rejected" && <p className="monitor-thread-note">El piloto no se ejecutó.</p>}
@@ -319,20 +338,20 @@ export function MonitoringWorkspace() {
               )}
             </FocoTurn>
           )}
+          <ThreadPrimitive.ScrollToBottom className="chat-scroll-button" aria-label="Ir al último mensaje">
+            <ArrowDown aria-hidden="true" />
+          </ThreadPrimitive.ScrollToBottom>
         </section>
         </ThreadPrimitive.Viewport>
       )}
       <div className="chat-compose-dock">
         <SituationComposer
-          key={session?.status === "draft" ? "draft" : session?.turns?.at(-1)?.request.id ?? "thread"}
+          readOnly={!maySend}
           busy={action === "planning" || action === "replying"}
           hint={session && !session.use_llm
             ? status === "draft" ? "Este borrador se creó sin IA. Iniciá una nueva sesión." : "Usá los controles de esta sesión."
             : status === "draft" ? undefined
               : status ? composerHints[status] : loadError ? "Abrí otra sesión para continuar." : "Cargando sesión…"}
-          onSend={((status === "draft" && session?.use_llm) || mayFollowUp) && !isLocked
-            ? (content) => runtime.thread.append(content)
-            : undefined}
         />
       </div>
     </ThreadPrimitive.Root>

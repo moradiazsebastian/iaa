@@ -58,11 +58,12 @@ export default async function checkNewMonitoringSession(page) {
   await page.getByRole("heading", { name: "¿Qué conversación querés entender?" }).waitFor();
   await situation.waitFor();
   await prepare.waitFor({ timeout: 5000 });
-  if (!(await prepare.isEnabled()) || !(await situation.isEditable())) {
-    throw new Error("Los controles de la nueva sesión quedaron bloqueados.");
+  if (!(await situation.isEditable()) || !(await prepare.isDisabled())) {
+    throw new Error("La nueva sesión debe tener el campo desbloqueado y Enviar deshabilitado mientras esté vacío.");
   }
   if (await situation.inputValue()) throw new Error("La nueva sesión conservó el mensaje anterior.");
   await situation.fill("Quiero monitorear un segundo tema.");
+  if (!(await prepare.isEnabled())) throw new Error("Enviar debe habilitarse al escribir.");
   await prepare.click();
   await page.getByRole("heading", { name: "Tema de prueba 2", exact: true }).waitFor();
   if (created !== 2) throw new Error(`Se crearon ${created} sesiones, se esperaban 2.`);

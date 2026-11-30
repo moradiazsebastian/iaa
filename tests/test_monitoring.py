@@ -302,6 +302,38 @@ def test_conversation_revises_before_approval_and_restores_turns(client, monkeyp
     assert client.get(path).json() == answered
 
 
+def test_conversation_accepts_aprobar_el_plan_as_explicit_approval(client, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+    state = client.post("/api/sessions", json={}).json()
+    path = f"/api/sessions/{state['id']}"
+    state = client.post(
+        f"{path}/messages", json={"content": "Debate presidencial", "keywords": ["debate"]}
+    ).json()
+    proposal_id = state["proposal"]["id"]
+    monkeypatch.setattr(
+        monitoring.MonitoringService,
+        "_followup_intent",
+        lambda *args: pytest.fail("La aprobación explícita no requiere un modelo"),
+    )
+    monkeypatch.setattr(
+        monitoring.MonitoringService,
+        "_execute",
+        lambda *args: monitoring.PilotResult(
+            topics=[], assignments=[], stats={"status": "succeeded"}, trace={}
+        ),
+    )
+    response = client.post(
+        f"{path}/turns",
+        json={"id": str(uuid4()), "proposal_id": proposal_id, "content": "aprobar el plan"},
+    )
+    assert response.status_code == 200
+    completed = response.json()
+    assert completed["status"] == "completed"
+    assert completed["decisions"][-1]["decision"]["proposal_id"] == proposal_id
+    assert completed["decisions"][-1]["decision"]["action"] == "approve"
+
+
 def test_approval_rejects_changed_dataset_even_if_name_is_the_same(
     client, sample_csv, tmp_path, monkeypatch
 ):
