@@ -38,6 +38,7 @@ class Settings(BaseSettings):
         default=None, validation_alias=AliasChoices("GOOGLE_API_KEY", "GEMINI_API_KEY")
     )
     groq_api_key: str | None = None  # LLM_PROVIDER=groq (API compatible con OpenAI)
+    twitterapi_io_api_key: SecretStr | None = None
 
     data_path: Path = Path("data/sample/tweets.csv")
     topic_model: Literal["kmeans", "lda", "bertopic"] = "kmeans"

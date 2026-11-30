@@ -28,6 +28,7 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
   const { scope } = proposal;
+  const maxTweets = scope.source === "twitterapi" ? 80 : 300;
   const [classifier, setClassifier] = useState<Classifier>(scope.classification ?? "local");
   const models = [...new Set(Object.values(proposal.models))];
 
@@ -45,8 +46,8 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
       setError("Escribí un tema y entre 1 y 20 palabras clave de hasta 100 caracteres.");
       return;
     }
-    if (!Number.isInteger(limit) || limit < 12 || limit > 300) {
-      setError("El límite debe estar entre 12 y 300 mensajes.");
+    if (!Number.isInteger(limit) || limit < 12 || limit > maxTweets) {
+      setError(`El límite debe estar entre 12 y ${maxTweets} mensajes.`);
       return;
     }
     const since = editedDateTime(from, scope.since);
@@ -61,7 +62,7 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
       action: "edit",
       proposal_id: proposal.id,
       scope: {
-        theme, keywords, max_tweets: limit, since, until,
+        theme, keywords, max_tweets: limit, since, until, source: scope.source ?? "dataset",
         classification: classifier, sentiment_target: sentimentTarget,
       },
     });
@@ -98,7 +99,7 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
           </div>
           <div className="field-block">
             <label htmlFor="pilot-limit">Máximo de mensajes</label>
-            <input id="pilot-limit" name="limit" type="number" required min={12} max={300} defaultValue={scope.max_tweets} />
+            <input id="pilot-limit" name="limit" type="number" required min={12} max={maxTweets} defaultValue={scope.max_tweets} />
           </div>
           <div className="monitor-dates">
             <div className="field-block">
@@ -138,7 +139,26 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
             {scope.sentiment_target && <div><dt>Sentimiento sobre</dt><dd>{scope.sentiment_target}</dd></div>}
             {models.length > 0 && <div><dt>Modelos</dt><dd>{models.join(", ")}</dd></div>}
             {proposal.max_cost_usd !== null && <div><dt>Presupuesto de referencia</dt><dd>{formatUsd(proposal.max_cost_usd)}</dd></div>}
+            {proposal.live_search && (
+              <div><dt>Descarga</dt><dd>Hasta {proposal.live_search.max_requests} solicitudes · {formatUsd(proposal.live_search.max_cost_usd)} estimados</dd></div>
+            )}
           </dl>
+          {proposal.live_search && (
+            <>
+              {proposal.live_search.sampled_windows && <p className="monitor-thread-note">Se buscará en una muestra de ventanas del período elegido.</p>}
+              <details>
+                <summary>Ver consultas exactas</summary>
+                <ul className="monitor-keywords">
+                  {proposal.live_search.queries.map((item) => (
+                    <li key={item.query}>
+                      <code>{item.query}</code>
+                      <span> · {dateLabel(item.since)} a {dateLabel(item.until)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </>
+          )}
           {pending && (
             <div className="monitor-actions">
               <button className="primary-button" type="button" disabled={busy} onClick={() => void onDecision({ action: "approve", proposal_id: proposal.id })}>

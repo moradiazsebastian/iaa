@@ -122,6 +122,7 @@ class Options(BaseModel):
     dataset_has_labels: bool
     history_available: bool = Field(description="Hay base de datos: se guarda el historial")
     auth_required: bool = Field(description="La API pide login (Supabase con Google)")
+    live_search_available: bool = False
 
 
 class RunSummary(BaseModel):
@@ -198,9 +199,12 @@ def options() -> Options:
         llm_model=settings.llm_model,
         llm_models=[ModelOption(id=k, label=v) for k, v in available_models(settings).items()],
         dataset=settings.data_path.name,
-        dataset_has_labels=StaticSource(settings.data_path).labels() is not None,
+        dataset_has_labels=(
+            settings.data_path.is_file() and StaticSource(settings.data_path).labels() is not None
+        ),
         history_available=_store(settings) is not None,
         auth_required=settings.auth_enabled,
+        live_search_available=bool(settings.twitterapi_io_api_key),
     )
 
 
@@ -401,6 +405,14 @@ def send_situation(session_id: str, req: Situation, monitor: Monitor) -> Monitor
 def resolve_proposal(session_id: str, req: Decision, monitor: Monitor) -> MonitoringSession:
     try:
         return monitor.decide(session_id, req)
+    except LLMConfigurationError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@app.post("/api/sessions/{session_id}/next-search")
+def propose_next_search(session_id: str, monitor: Monitor) -> MonitoringSession:
+    try:
+        return monitor.propose_next_search(session_id)
     except LLMConfigurationError as exc:
         raise HTTPException(503, str(exc)) from exc
 

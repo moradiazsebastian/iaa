@@ -57,6 +57,7 @@ También se puede probar desde `/docs`.
 | `POST /api/sessions/{id}/messages` | Recibe `{"content": "Quiero monitorear el debate", "keywords": ["debate"]}`. `keywords` es opcional. Con IA y sin keywords, el perfil `orchestrate` arma la propuesta sin consultar el dataset. |
 | `GET /api/sessions/{id}` | Devuelve el estado, el mensaje, la propuesta, las decisiones y el resultado si existe. Con login, solo el dueño puede ver su sesión. |
 | `POST /api/sessions/{id}/decisions` | Recibe `proposal_id` y `action` (`approve`, `edit`, `reject`). Para `edit` enviá también el `scope` completo. La edición genera otro ID; hay que aprobar esa propuesta. |
+| `POST /api/sessions/{id}/next-search` | Prepara la búsqueda que sugiere la revisión del piloto en vivo. Guarda el piloto anterior y requiere otra aprobación. |
 | `GET /api/history` | Lista paginada de sesiones propias y análisis rápidos. `mine=true` limita también los análisis rápidos a los propios cuando hay login. |
 
 La propuesta muestra términos, fechas, dataset, máximo de tweets (hasta 300),
@@ -87,6 +88,24 @@ presupuesto o falla una llamada a Decisions, se conservan las etiquetas locales 
 El agrupamiento excluye mensajes marcados como irrelevantes y conserva los dudosos.
 El resultado muestra el total recuperado, los incluidos y los
 conteos de coincidencias por palabra clave antes y después del filtro.
+
+### Búsqueda en vivo en X
+
+Cargá `TWITTERAPI_IO_API_KEY` en el `.env` de la raíz del repositorio y recargá la página.
+En el chat, elegí **Búsqueda en vivo en X** como fuente. Para usarla desde la API,
+enviá `"source": "twitterapi"` al crear la sesión o con el primer mensaje.
+
+El plan muestra las consultas exactas de Advanced Search en modo `Latest`, las fechas,
+el máximo de 80 tweets únicos y el presupuesto estimado de hasta 5 solicitudes, incluidos
+los reintentos. Con una página de hasta 20 tweets y la tarifa publicada, la estimación
+máxima es de USD 0,015 para la descarga. Si falta el período, se proponen siete días
+hasta el momento de preparar el plan. Los períodos más largos se muestrean en ventanas
+de un día que se muestran antes de aprobar.
+
+El resultado indica cuántos tweets devolvió el proveedor, duplicados, costo estimado y
+motivo de finalización. Si faltó cobertura o la relevancia fue baja, **Preparar otra
+búsqueda** genera una propuesta editable en el mismo chat. Cada descarga requiere
+aprobar la propuesta correspondiente.
 
 La espera de aprobación se guarda como estado en la base y no mantiene una petición
 abierta. La aprobación reclama la propuesta de forma atómica antes de lanzar el grafo

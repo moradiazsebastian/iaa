@@ -8,6 +8,7 @@ export interface AnalysisOptions {
   dataset_has_labels: boolean;
   history_available?: boolean;
   auth_required?: boolean;
+  live_search_available?: boolean;
 }
 
 export interface ModelOption {

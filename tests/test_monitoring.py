@@ -150,6 +150,53 @@ def test_approved_pilot_can_return_no_matches(client):
     assert state["result"]["assignments"] == []
 
 
+def test_live_search_requires_key_and_approval_and_never_redownloads(client, monkeypatch):
+    import httpx
+
+    monkeypatch.delenv("TWITTERAPI_IO_API_KEY", raising=False)
+    session = client.post("/api/sessions", json={"use_llm": False, "source": "twitterapi"}).json()
+    path = f"/api/sessions/{session['id']}/messages"
+    message = {"content": "Debate presidencial", "keywords": ["debate"]}
+    assert client.get("/api/options").json()["live_search_available"] is False
+    assert client.post(path, json=message).status_code == 409
+
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake-tweet-test")
+    requests = []
+
+    def download(_, url, *, params, timeout):
+        requests.append(params)
+        assert url == "https://api.twitterapi.io/twitter/tweet/advanced_search"
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json={"tweets": [], "has_next_page": False, "next_cursor": ""},
+        )
+
+    monkeypatch.setattr(httpx.Client, "get", download)
+    state = client.post(path, json=message).json()
+    assert state["status"] == "awaiting_approval" and requests == []
+    live = state["proposal"]["live_search"]
+    assert state["proposal"]["scope"]["max_tweets"] == 80
+    assert live["max_requests"] == 5
+    assert live["queries"][0]["query"].startswith('("debate") since_time:')
+    completed = decide(client, state, "approve").json()
+    assert completed["status"] == "completed"
+    assert completed["result"]["stats"]["status"] == "no_matches"
+    assert completed["result"]["live_coverage"]["partial"] is False
+    assert requests == [{"query": live["queries"][0]["query"], "queryType": "Latest"}]
+    assert decide(client, state, "approve").json() == completed
+    assert len(requests) == 1
+    next_path = f"/api/sessions/{session['id']}/next-search"
+    followup = client.post(next_path).json()
+    assert followup["status"] == "awaiting_approval"
+    assert followup["proposal"]["id"] != state["proposal"]["id"]
+    assert followup["previous_pilots"][0]["result"] == completed["result"]
+    assert client.post(next_path).status_code == 409
+    assert len(requests) == 1
+    assert decide(client, followup, "approve").json()["status"] == "completed"
+    assert len(requests) == 2
+
+
 def test_approval_rejects_changed_dataset_even_if_name_is_the_same(
     client, sample_csv, tmp_path, monkeypatch
 ):
@@ -159,6 +206,40 @@ def test_approval_rejects_changed_dataset_even_if_name_is_the_same(
     monkeypatch.setenv("DATA_PATH", str(replacement))
     assert decide(client, state, "approve").status_code == 409
     assert client.get(f"/api/sessions/{state['id']}").json() == state
+
+
+def test_live_search_preserves_paid_download_when_analysis_fails(client, monkeypatch):
+    import httpx
+
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake-tweet-test")
+    session = client.post("/api/sessions", json={"use_llm": False, "source": "twitterapi"}).json()
+    state = client.post(
+        f"/api/sessions/{session['id']}/messages",
+        json={"content": "Debate presidencial", "keywords": ["debate"]},
+    ).json()
+    since = state["proposal"]["scope"]["since"]
+
+    def download(_, url, **kwargs):
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json={
+                "tweets": [{"id": "1", "createdAt": since, "text": "Debate de presidenciables"}],
+                "has_next_page": False,
+            },
+        )
+
+    def fail_after_download(_, *, source, keywords, since, until, **kwargs):
+        assert [tweet.id for tweet in source.search(keywords, since=since, until=until)] == ["1"]
+        raise RuntimeError("Simulated clustering error")
+
+    monkeypatch.setattr(httpx.Client, "get", download)
+    monkeypatch.setattr(monitoring, "run_analysis", fail_after_download)
+    failed = decide(client, state, "approve").json()
+    assert failed["status"] == "failed"
+    assert failed["result"]["stats"]["status"] == "analysis_error"
+    assert failed["result"]["live_coverage"]["estimated_cost_usd"] == pytest.approx(0.00015)
+    assert failed["review"]["next_scope"] is None
 
 
 def test_orchestrator_plans_from_message_without_search(client, monkeypatch):

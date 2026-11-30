@@ -1,7 +1,7 @@
 """Sesiones durables para planificar, aprobar y ejecutar una búsqueda piloto."""
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from math import ceil
 from typing import Annotated, Literal
@@ -26,6 +26,14 @@ from foco_social.observability import MemorySink, Tracer, use_tracer
 from foco_social.runner import run_analysis
 from foco_social.schemas import Topic
 from foco_social.sources import StaticSource
+from foco_social.sources.twitterapi import (
+    MAX_LIVE_TWEETS,
+    RECENT_WINDOW,
+    LiveCoverage,
+    LiveSearchPlan,
+    TwitterApiSource,
+    compile_search,
+)
 from foco_social.trace_view import summarize_trace
 from foco_social.tweet_analysis import (
     BATCH_SIZE,
@@ -43,9 +51,10 @@ Keywords = Annotated[list[Keyword], Field(min_length=1, max_length=20)]
 Status = Literal[
     "draft", "planning", "awaiting_approval", "running", "completed", "rejected", "failed"
 ]
+Source = Literal["dataset", "twitterapi"]
 
 PLAN_PROMPT = (
-    "Armá un plan de búsqueda sobre la situación del usuario para consultar un archivo de tweets. "
+    "Armá un plan de búsqueda de tweets sobre la situación del usuario. "
     "Devolvé un título corto, términos o frases alternativas que se buscarán con OR y el motivo "
     "de la búsqueda. Usá entre 1 y 20 términos concretos. Si hay fechas explícitas, devolvelas "
     "en ISO 8601 con zona horaria UTC. Si falta un extremo, usá null en ese campo. "
@@ -55,11 +64,13 @@ PLAN_PROMPT = (
 
 class SessionCreate(BaseModel):
     use_llm: bool = True
+    source: Source = "dataset"
 
 
 class Situation(BaseModel):
     content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=2000)]
     keywords: Keywords | None = None
+    source: Source | None = None
 
 
 class PilotScope(BaseModel):
@@ -68,6 +79,7 @@ class PilotScope(BaseModel):
     since: AwareDatetime | None = None
     until: AwareDatetime | None = None
     max_tweets: int = Field(100, ge=12, le=MAX_PILOT_TWEETS)
+    source: Source = "dataset"
     classification: Classifier = "local"
     sentiment_target: Keyword | None = None
 
@@ -77,6 +89,8 @@ class PilotScope(BaseModel):
             raise ValueError("La fecha inicial debe ser anterior o igual a la final.")
         if self.sentiment_target and self.classification == "local":
             raise ValueError("Para estimar sentimiento seleccioná un clasificador con IA.")
+        if self.source == "twitterapi" and self.max_tweets > MAX_LIVE_TWEETS:
+            raise ValueError(f"La búsqueda en vivo admite hasta {MAX_LIVE_TWEETS} tweets.")
         return self
 
 
@@ -98,6 +112,7 @@ class Proposal(BaseModel):
     max_cost_usd: float | None
     max_llm_calls: int
     classification_options: list[Classifier] = Field(default_factory=lambda: ["local"])
+    live_search: LiveSearchPlan | None = None
 
 
 class Decision(BaseModel):
@@ -124,18 +139,32 @@ class PilotResult(BaseModel):
     trace: dict
     tweet_reviews: list[TweetReview] = Field(default_factory=list)
     coverage: Coverage | None = None
+    live_coverage: LiveCoverage | None = None
+
+
+class SearchReview(BaseModel):
+    reason: str
+    next_scope: PilotScope | None = None
+
+
+class PreviousPilot(BaseModel):
+    proposal: Proposal
+    result: PilotResult
 
 
 class MonitoringSession(BaseModel):
     id: str
     created_at: datetime
     use_llm: bool
+    source: Source = "dataset"
     status: Status = "draft"
     messages: list[Situation] = Field(default_factory=list)
     proposal: Proposal | None = None
     decisions: list[RecordedDecision] = Field(default_factory=list)
     result: PilotResult | None = None
     error: str | None = None
+    review: SearchReview | None = None
+    previous_pilots: list[PreviousPilot] = Field(default_factory=list)
 
 
 class SessionNotFound(Exception):
@@ -153,7 +182,10 @@ class SessionStore:
 
     def create(self, request: SessionCreate) -> MonitoringSession:
         state = MonitoringSession(
-            id=uuid4().hex, created_at=datetime.now(timezone.utc), use_llm=request.use_llm
+            id=uuid4().hex,
+            created_at=datetime.now(timezone.utc),
+            use_llm=request.use_llm,
+            source=request.source,
         )
         with Session(self.engine) as db, db.begin():
             db.add(
@@ -204,6 +236,9 @@ class MonitoringService:
         state, revision = self.store.load(session_id)
         if state.status != "draft":
             raise SessionConflict("La sesión ya tiene una situación inicial.")
+        message = message.model_copy(update={"source": message.source or state.source})
+        if message.source == "twitterapi" and not self.settings.twitterapi_io_api_key:
+            raise SessionConflict("Configurá TWITTERAPI_IO_API_KEY para buscar en vivo.")
         state.messages.append(message)
         state.status = "planning"
         revision = self.store.save(state, revision)
@@ -217,6 +252,23 @@ class MonitoringService:
             state.error = (
                 "No se pudo armar el plan. Revisá la configuración de IA o indicá palabras clave."
             )
+        self.store.save(state, revision)
+        return state
+
+    def propose_next_search(self, session_id: str) -> MonitoringSession:
+        state, revision = self.store.load(session_id)
+        if (
+            state.status not in {"completed", "failed"}
+            or state.proposal is None
+            or state.result is None
+            or state.review is None
+            or state.review.next_scope is None
+        ):
+            raise SessionConflict("Esta sesión no tiene otra búsqueda sugerida.")
+        proposal = self._proposal(state, state.review.next_scope, state.review.reason)
+        state.previous_pilots.append(PreviousPilot(proposal=state.proposal, result=state.result))
+        state.proposal, state.result, state.review, state.error = proposal, None, None, None
+        state.status = "awaiting_approval"
         self.store.save(state, revision)
         return state
 
@@ -269,7 +321,12 @@ class MonitoringService:
 
         try:
             state.result = self._execute(state, proposal)
-            state.status = "completed"
+            state.status = (
+                "failed"
+                if state.result.stats.get("status") in {"source_error", "analysis_error"}
+                else "completed"
+            )
+            state.review = _review_live_search(proposal, state.result)
         except Exception:
             log.exception("No se pudo ejecutar el piloto de %s", state.id)
             state.status = "failed"
@@ -286,9 +343,16 @@ class MonitoringService:
         return self.settings.model_copy(update=updates)
 
     def _plan(self, state: MonitoringSession, message: Situation) -> tuple[PilotScope, str]:
+        source_fields = (
+            {"source": "twitterapi", "max_tweets": MAX_LIVE_TWEETS}
+            if message.source == "twitterapi"
+            else {}
+        )
         if message.keywords is not None or not state.use_llm:
             keywords = message.keywords or [message.content[:100]]
-            return PilotScope(theme=message.content[:200], keywords=keywords), "Búsqueda inicial."
+            return PilotScope(
+                theme=message.content[:200], keywords=keywords, **source_fields
+            ), "Búsqueda inicial."
         settings = self._run_settings(state)
         tracer = Tracer(state.id, prices=settings.llm_prices, max_cost_usd=settings.max_cost_usd)
         with use_tracer(tracer):
@@ -300,6 +364,7 @@ class MonitoringService:
             keywords=list(dict.fromkeys(intent.keywords)),
             since=intent.since,
             until=intent.until,
+            **source_fields,
         ), intent.reason
 
     def _proposal(
@@ -311,12 +376,26 @@ class MonitoringService:
         select_classifier: bool = False,
     ) -> Proposal:
         settings = self._run_settings(state)
-        path = settings.data_path.resolve()
-        try:
-            info = path.stat()
-        except OSError as exc:
-            raise SessionConflict("El dataset del piloto no está disponible.") from exc
-        revision = sha256(f"{path}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()
+        live_search = None
+        if scope.source == "twitterapi":
+            if not settings.twitterapi_io_api_key:
+                raise SessionConflict("Configurá TWITTERAPI_IO_API_KEY para buscar en vivo.")
+            until = scope.until or datetime.now(timezone.utc).replace(microsecond=0)
+            since = scope.since or until - RECENT_WINDOW
+            try:
+                live_search = compile_search(scope.keywords, since, until)
+            except ValueError as exc:
+                raise SessionConflict(str(exc)) from exc
+            scope = scope.model_copy(update={"since": since, "until": until})
+            dataset, revision = "X · TwitterAPI.io", "twitterapi.io/advanced-search:v1"
+        else:
+            path = settings.data_path.resolve()
+            try:
+                info = path.stat()
+            except OSError as exc:
+                raise SessionConflict("El dataset del piloto no está disponible.") from exc
+            dataset = path.name
+            revision = sha256(f"{path}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()
         models = {}
         classifier_models: dict[Classifier, str] = {}
         if state.use_llm:
@@ -340,7 +419,7 @@ class MonitoringService:
             id=uuid4().hex,
             scope=scope,
             reason=reason,
-            dataset=path.name,
+            dataset=dataset,
             dataset_revision=revision,
             models=models,
             max_cost_usd=settings.max_cost_usd if state.use_llm else None,
@@ -352,6 +431,7 @@ class MonitoringService:
                 else 0
             ),
             classification_options=classification_options,
+            live_search=live_search,
         )
 
     def _execute(self, state: MonitoringSession, proposal: Proposal) -> PilotResult:
@@ -364,8 +444,15 @@ class MonitoringService:
             if scope.classification != "local"
             else "none"
         )
+        live_source = None
+        if proposal.live_search is not None:
+            if not settings.twitterapi_io_api_key:
+                raise SessionConflict("Configurá TWITTERAPI_IO_API_KEY para buscar en vivo.")
+            live_source = TwitterApiSource(
+                settings.twitterapi_io_api_key.get_secret_value(), proposal.live_search
+            )
         source = ReviewedSource(
-            StaticSource(settings.data_path),
+            live_source if live_source is not None else StaticSource(settings.data_path),
             llm,
             theme=scope.theme,
             situation=state.messages[0].content,
@@ -393,6 +480,10 @@ class MonitoringService:
             summary = summarize_trace(sink.spans)
             summary.pop("errors", None)
             status = "no_relevant" if source.reviews else "no_matches"
+            if live_source and not source.reviews and live_source.coverage.partial:
+                status = (
+                    "source_error" if live_source.coverage.provider_error else "incomplete_search"
+                )
             summary["status"] = status
             return PilotResult(
                 topics=[],
@@ -401,6 +492,23 @@ class MonitoringService:
                 trace=summary,
                 tweet_reviews=source.reviews,
                 coverage=source.coverage,
+                live_coverage=live_source.coverage if live_source is not None else None,
+            )
+        except Exception:
+            if live_source is None or not live_source.coverage.requests:
+                raise
+            log.exception("El análisis falló después de iniciar la descarga de %s", proposal.id)
+            summary = summarize_trace(sink.spans)
+            summary.pop("errors", None)
+            summary["status"] = "analysis_error"
+            return PilotResult(
+                topics=[],
+                assignments=[],
+                stats={"n_tweets": live_source.coverage.unique, "status": "analysis_error"},
+                trace=summary,
+                tweet_reviews=source.reviews,
+                coverage=source.coverage,
+                live_coverage=live_source.coverage,
             )
         summary = summarize_trace(sink.spans)
         summary.pop("errors", None)
@@ -411,6 +519,7 @@ class MonitoringService:
             trace=summary,
             tweet_reviews=source.reviews,
             coverage=source.coverage,
+            live_coverage=live_source.coverage if live_source is not None else None,
         )
 
 
@@ -435,3 +544,49 @@ def _classification_models(settings: Settings) -> dict[Classifier, str]:
     else:
         models["structured"] = f"{route.provider}:{route.model}"
     return models
+
+
+def _review_live_search(proposal: Proposal, result: PilotResult) -> SearchReview | None:
+    coverage = result.live_coverage
+    scope = proposal.scope
+    if coverage is None or scope.since is None or scope.until is None:
+        return None
+    if result.stats.get("status") == "analysis_error":
+        return SearchReview(
+            reason="La descarga quedó registrada. Revisá la configuración del análisis antes de continuar."
+        )
+    if coverage.provider_error:
+        return SearchReview(
+            reason="La descarga falló en parte. Revisá el error antes de proponer otro intento.",
+            next_scope=scope,
+        )
+    if proposal.live_search and proposal.live_search.sampled_windows:
+        windows = sorted({(item.query.since, item.query.until) for item in coverage.queries})
+        start = scope.since
+        for since, until in [*windows, (scope.until, scope.until)]:
+            if since - start >= timedelta(seconds=1):
+                return SearchReview(
+                    reason="La búsqueda histórica cubrió una muestra. Propongo consultar este tramo sin buscar.",
+                    next_scope=scope.model_copy(
+                        update={"since": start, "until": min(since, start + timedelta(days=1))}
+                    ),
+                )
+            start = max(start, until)
+    if coverage.partial:
+        half_window = scope.since + (scope.until - scope.since) / 2
+        return SearchReview(
+            reason="La cobertura quedó parcial. Propongo acotar el período para revisar una ventana más corta.",
+            next_scope=scope.model_copy(update={"until": half_window})
+            if (half_window - scope.since).total_seconds() >= 1
+            else scope,
+        )
+    if result.coverage and (
+        result.coverage.retrieved == 0 or result.coverage.included * 2 < result.coverage.retrieved
+    ):
+        return SearchReview(
+            reason="La consulta trajo pocos mensajes útiles. Revisá las palabras clave antes de otra descarga.",
+            next_scope=scope,
+        )
+    return SearchReview(
+        reason="La descarga terminó dentro del alcance aprobado. Podés cerrar la búsqueda."
+    )

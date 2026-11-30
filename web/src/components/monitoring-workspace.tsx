@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition, type FormEvent } from "react";
+import { useId, useRef, useState, useTransition, type FormEvent } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import useSWR from "swr";
@@ -12,8 +12,8 @@ import { ApiError, fetchAnalysisOptions, historyErrorMessage, requestJson } from
 import { formatNumber, formatSeconds, formatUsd } from "@/lib/format";
 import { splitKeywords, validKeywords } from "@/lib/monitoring-input";
 import {
-  createSession, resolveProposal, sendSituation, sessionPath,
-  type MonitoringSession, type PilotResult,
+  createSession, proposeNextSearch, resolveProposal, sendSituation, sessionPath,
+  type LiveCoverage, type MonitoringSession, type PilotResult, type TweetSource,
 } from "@/lib/monitoring";
 
 function monitoringError(error: unknown) {
@@ -36,6 +36,7 @@ function NewMonitoringSession() {
     shouldRetryOnError: false,
   });
   const [choice, setChoice] = useState<boolean | null>(null);
+  const [source, setSource] = useState<TweetSource>("dataset");
   const [submitting, setSubmitting] = useState(false);
   const [navigating, startNavigation] = useTransition();
   const [error, setError] = useState("");
@@ -51,7 +52,7 @@ function NewMonitoringSession() {
     setError("");
     let session: MonitoringSession | null = null;
     try {
-      session = await createSession(useLlm);
+      session = await createSession(useLlm, source);
       await sendSituation(session.id, content, keywords);
       const destination = `/monitoreo/${encodeURIComponent(session.id)}`;
       startNavigation(() => router.push(destination));
@@ -73,6 +74,16 @@ function NewMonitoringSession() {
         </div>
       </header>
       <section className="config-card monitor-thread" aria-label="Nueva conversación">
+        {options?.live_search_available && (
+          <div className="field-block">
+            <label htmlFor="monitor-source">Fuente</label>
+            <select id="monitor-source" value={source} disabled={busy}
+              onChange={(event) => setSource(event.target.value as TweetSource)}>
+              <option value="dataset">Dataset local</option>
+              <option value="twitterapi">Búsqueda en vivo en X</option>
+            </select>
+          </div>
+        )}
         <label className="monitor-ai-choice">
           <input type="checkbox" checked={useLlm} disabled={busy || !options?.llm_available} onChange={(event) => setChoice(event.target.checked)} />
           <span>Preparar el plan con IA</span>
@@ -227,24 +238,48 @@ export function MonitoringWorkspace() {
           )}
           {session.status === "rejected" && <p className="monitor-thread-note">El piloto no se ejecutó.</p>}
           {session.error && <Alert message={session.error} />}
+          {session.review && (
+            <div className="monitor-review">
+              <h3>Revisión de la búsqueda</h3>
+              <p>{session.review.reason}</p>
+              {session.review.next_scope && (
+                <button type="button" className="secondary-button" disabled={isLocked}
+                  onClick={() => void update(() => proposeNextSearch(id), "saving")}>
+                  Preparar otra búsqueda
+                </button>
+              )}
+            </div>
+          )}
         </section>
       )}
       {session?.result && <MonitoringResults result={session.result} />}
+      {session?.previous_pilots?.map(({ proposal, result }, index) => (
+        <details key={proposal.id}>
+          <summary>Piloto anterior {index + 1} · {proposal.scope.theme}</summary>
+          <MonitoringResults result={result} />
+        </details>
+      ))}
     </div>
   );
 }
 
 function MonitoringResults({ result }: { result: PilotResult }) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const titleId = useId();
   const { stats, topics, assignments, trace } = result;
   return (
-    <section className="results-card monitor-results" aria-labelledby="monitor-results-title">
-      <h2 id="monitor-results-title">Resultados del piloto</h2>
+    <section className="results-card monitor-results" aria-labelledby={titleId}>
+      <h2 id={titleId}>Resultados del piloto</h2>
       {result.coverage && <MessageReview result={result} />}
+      {result.live_coverage && <DownloadReview coverage={result.live_coverage} />}
       {stats.status === "no_matches" ? (
         <div className="inline-empty">La búsqueda no encontró mensajes. Podés empezar otra sesión con términos distintos.</div>
       ) : stats.status === "no_relevant" ? (
         <div className="inline-empty">Los mensajes recuperados quedaron fuera del análisis por relevancia.</div>
+      ) : stats.status === "source_error" || stats.status === "incomplete_search" ? (
+        <div className="inline-empty">La descarga quedó incompleta y no hay mensajes para analizar.</div>
+      ) : stats.status === "analysis_error" ? (
+        <div className="inline-empty">Se guardó el detalle de la descarga. El análisis no pudo completarse.</div>
       ) : (
         <>
           <p className="monitor-result-summary">
@@ -262,6 +297,44 @@ function MonitoringResults({ result }: { result: PilotResult }) {
           )}
         </>
       )}
+    </section>
+  );
+}
+
+const downloadReasons = {
+  complete: "Consultas finalizadas",
+  tweet_limit: "Límite de tweets alcanzado",
+  request_limit: "Límite de solicitudes alcanzado",
+  time_limit: "Tiempo de descarga agotado",
+  provider_error: "Error del proveedor",
+  no_progress: "La paginación dejó de avanzar",
+};
+const queryStatuses = {
+  pending: "Sin completar",
+  finished: "Finalizada",
+  no_progress: "Sin avance",
+  provider_error: "Con error",
+};
+
+function DownloadReview({ coverage }: { coverage: LiveCoverage }) {
+  return (
+    <section className="monitor-review" aria-label="Descarga de X">
+      <h3>Descarga de X</h3>
+      <p>{coverage.unique} tweets únicos · {coverage.duplicates} duplicados · {coverage.requests} solicitudes · {formatUsd(coverage.estimated_cost_usd)} estimados</p>
+      <p>{coverage.partial ? "Cobertura parcial · " : ""}{downloadReasons[coverage.reason]}
+        {coverage.provider_error ? ` · ${coverage.provider_error}` : ""}
+        {coverage.invalid ? ` · ${coverage.invalid} registros inválidos o fuera de la ventana` : ""}
+      </p>
+      <details>
+        <summary>Ver cobertura por consulta</summary>
+        <ul className="monitor-keywords">
+          {coverage.queries.map((item) => (
+            <li key={item.query.query}>
+              <code>{item.query.query}</code> · {queryStatuses[item.status]} · {item.received} recibidos
+            </li>
+          ))}
+        </ul>
+      </details>
     </section>
   );
 }
