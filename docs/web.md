@@ -67,7 +67,7 @@ como `completed`, con `result.stats.status = "no_matches"`.
 
 En **Editar plan**, se puede elegir el clasificador de los mensajes:
 
-- **Reglas locales** (por defecto) extraen menciones y hashtags, y marcan relevancia aproximada.
+- **Reglas locales** extraen menciones y hashtags, y marcan relevancia aproximada.
 - **Modelo con salida estructurada** usa la etapa `classify_tweets`. Se puede apuntar a un
   modelo liviano del proveedor existente, por ejemplo Claude Haiku, GPT-OSS 20B en Groq
   o un modelo local con JSON Schema en Ollama.
@@ -75,6 +75,11 @@ En **Editar plan**, se puede elegir el clasificador de los mensajes:
   Usa `gpt-6-luna` o `gemini-decision-1`, respectivamente, con la clave de ese proveedor.
   Estas llamadas usan sus modelos dedicados aunque `LLM_TASKS` indique otro modelo
   para la opción de salida estructurada.
+
+Un plan nuevo propone primero **API Decisions** cuando la ruta oficial y su clave están
+configuradas. Si esa opción no está disponible, propone **Modelo con salida estructurada**
+si la etapa tiene un modelo configurado, o **Reglas locales** en los demás casos.
+La selección se muestra antes de aprobar y puede cambiarse en **Editar plan**.
 
 Los dos modos con IA revisan hasta 80 mensajes por piloto, 20 por lote. El plan permite
 especificar un aspecto para estimar sentimiento. Si la respuesta es inválida, se agota el

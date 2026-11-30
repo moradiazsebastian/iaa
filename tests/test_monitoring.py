@@ -195,6 +195,69 @@ def test_orchestrator_plans_from_message_without_search(client, monkeypatch):
     assert result["proposal"]["max_llm_calls"] > 0
 
 
+@pytest.mark.parametrize(
+    ("settings", "use_llm", "expected", "model"),
+    [
+        ({}, True, "decisions", "openai:decisions/gpt-6-luna"),
+        (
+            {
+                "LLM_TASKS": '{"classify_tweets":{"provider":"google_genai","model":"gemini-flash"}}',
+                "GOOGLE_API_KEY": "fake-google-key",
+            },
+            True,
+            "decisions",
+            "google_genai:decisions/gemini-decision-1",
+        ),
+        (
+            {"LLM_BASE_URL": "http://127.0.0.1:9999/v1"},
+            True,
+            "structured",
+            "openai:test-model",
+        ),
+        (
+            {
+                "LLM_TASKS": '{"classify_tweets":{"provider":"anthropic","model":"claude-haiku"}}',
+                "ANTHROPIC_API_KEY": "fake-anthropic-key",
+            },
+            True,
+            "structured",
+            "anthropic:claude-haiku",
+        ),
+        (
+            {"LLM_TASKS": '{"classify_tweets":{"provider":"google_genai","model":"gemini-flash"}}'},
+            True,
+            "local",
+            None,
+        ),
+        ({}, False, "local", None),
+    ],
+)
+def test_new_plan_defaults_to_first_configured_classifier(
+    client, monkeypatch, settings, use_llm, expected, model
+):
+    for name in ("GOOGLE_API_KEY", "GEMINI_API_KEY", "LLM_TASKS", "LLM_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("LLM_MODEL", "test-model")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+    for name, value in settings.items():
+        monkeypatch.setenv(name, value)
+    state = client.post("/api/sessions", json={"use_llm": use_llm}).json()
+    state = client.post(
+        f"/api/sessions/{state['id']}/messages",
+        json={"content": "Debate presidencial", "keywords": ["debate"]},
+    ).json()
+    assert state["status"] == "awaiting_approval" and state["result"] is None
+    proposal = state["proposal"]
+    assert proposal["scope"]["classification"] == proposal["classification_options"][0] == expected
+    assert proposal["models"].get("classify_tweets") == model
+    if expected != "local":
+        scope = {**proposal["scope"], "classification": "local"}
+        edited = decide(client, state, "edit", scope=scope).json()
+        assert edited["proposal"]["scope"]["classification"] == "local"
+        assert edited["proposal"]["max_llm_calls"] == proposal["max_llm_calls"] - 4
+
+
 def test_decisions_is_in_the_approved_plan_and_keeps_excluded_messages_in_review(
     client, monkeypatch
 ):

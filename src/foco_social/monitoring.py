@@ -15,7 +15,13 @@ from foco_social.analysis_tools import NoTweetsFound
 from foco_social.config import Settings
 from foco_social.db.models import MonitoringSessionRow
 from foco_social.decisions import DECISION_MODELS, decision_key
-from foco_social.llm import LLM, resolve_route, validate_analysis_llm, validate_llm_task
+from foco_social.llm import (
+    LLM,
+    LLMConfigurationError,
+    resolve_route,
+    validate_analysis_llm,
+    validate_llm_task,
+)
 from foco_social.observability import MemorySink, Tracer, use_tracer
 from foco_social.runner import run_analysis
 from foco_social.schemas import Topic
@@ -203,7 +209,7 @@ class MonitoringService:
         revision = self.store.save(state, revision)
         try:
             scope, reason = self._plan(state, message)
-            state.proposal = self._proposal(state, scope, reason)
+            state.proposal = self._proposal(state, scope, reason, select_classifier=True)
             state.status = "awaiting_approval"
         except Exception:
             log.exception("No se pudo preparar el piloto de %s", session_id)
@@ -296,7 +302,14 @@ class MonitoringService:
             until=intent.until,
         ), intent.reason
 
-    def _proposal(self, state: MonitoringSession, scope: PilotScope, reason: str) -> Proposal:
+    def _proposal(
+        self,
+        state: MonitoringSession,
+        scope: PilotScope,
+        reason: str,
+        *,
+        select_classifier: bool = False,
+    ) -> Proposal:
         settings = self._run_settings(state)
         path = settings.data_path.resolve()
         try:
@@ -305,10 +318,7 @@ class MonitoringService:
             raise SessionConflict("El dataset del piloto no está disponible.") from exc
         revision = sha256(f"{path}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()
         models = {}
-        classification_options: list[Classifier] = ["local"]
-        classification_calls = 0
-        if not state.use_llm and scope.classification != "local":
-            raise SessionConflict("La sesión está configurada sin IA.")
+        classifier_models: dict[Classifier, str] = {}
         if state.use_llm:
             validate_analysis_llm(settings, scope.keywords)
             if settings.llm_provider == "none":
@@ -316,22 +326,16 @@ class MonitoringService:
             for task in ("label_topics", "reassign"):
                 route = resolve_route(settings, task)
                 models[task] = f"{route.provider}:{route.model}"
-            route = resolve_route(settings, "classify_tweets")
-            classification_options.append("structured")
-            if route.provider in DECISION_MODELS and not route.base_url:
-                classification_options.append("decisions")
-            if scope.classification not in classification_options:
-                raise SessionConflict("Decisions requiere el endpoint oficial de OpenAI o Google.")
-            if scope.classification == "structured":
-                validate_llm_task(settings, "classify_tweets")
-                models["classify_tweets"] = f"{route.provider}:{route.model}"
-            elif scope.classification == "decisions":
-                decision_key(settings, route.provider)
-                models["classify_tweets"] = (
-                    f"{route.provider}:decisions/{DECISION_MODELS[route.provider]}"
-                )
-            if scope.classification != "local":
-                classification_calls = ceil(min(scope.max_tweets, MAX_CLASSIFIED) / BATCH_SIZE)
+            classifier_models = _classification_models(settings)
+        classification_options: list[Classifier] = [*classifier_models, "local"]
+        if select_classifier:
+            scope = scope.model_copy(update={"classification": classification_options[0]})
+        elif scope.classification not in classification_options:
+            raise SessionConflict("El clasificador elegido no está disponible. Revisá el plan.")
+        classification_calls = 0
+        if scope.classification != "local":
+            models["classify_tweets"] = classifier_models[scope.classification]
+            classification_calls = ceil(min(scope.max_tweets, MAX_CLASSIFIED) / BATCH_SIZE)
         return Proposal(
             id=uuid4().hex,
             scope=scope,
@@ -408,3 +412,26 @@ class MonitoringService:
             tweet_reviews=source.reviews,
             coverage=source.coverage,
         )
+
+
+def _classification_models(settings: Settings) -> dict[Classifier, str]:
+    try:
+        route = resolve_route(settings, "classify_tweets")
+    except LLMConfigurationError:
+        return {}
+
+    models: dict[Classifier, str] = {}
+    if route.provider in DECISION_MODELS and not route.base_url:
+        try:
+            decision_key(settings, route.provider)
+        except LLMConfigurationError:
+            pass
+        else:
+            models["decisions"] = f"{route.provider}:decisions/{DECISION_MODELS[route.provider]}"
+    try:
+        validate_llm_task(settings, "classify_tweets")
+    except LLMConfigurationError:
+        pass
+    else:
+        models["structured"] = f"{route.provider}:{route.model}"
+    return models
