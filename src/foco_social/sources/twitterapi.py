@@ -4,18 +4,22 @@ import re
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from time import monotonic
+from math import ceil
+from threading import Lock
+from time import monotonic, sleep
 from typing import Literal
 
 import httpx
 from pydantic import BaseModel, Field
 
+from foco_social.config import DEFAULT_TWITTERAPI_REQUEST_INTERVAL_S
 from foco_social.schemas import Tweet
 
 ENDPOINT = "https://api.twitterapi.io/twitter/tweet/advanced_search"
 MAX_LIVE_TWEETS = 80
 MAX_REQUESTS = 5
 MAX_PAGE_ROWS = 20
+DOWNLOAD_TIME_BUDGET = 30
 PRICE_PER_ROW = 0.00015
 RECENT_WINDOW = timedelta(days=7)
 TRANSIENT_STATUS = {500, 502, 503, 504}
@@ -33,6 +37,7 @@ class LiveSearchPlan(BaseModel):
     max_requests: int = Field(MAX_REQUESTS, ge=1, le=MAX_REQUESTS)
     max_cost_usd: float = round(MAX_REQUESTS * MAX_PAGE_ROWS * PRICE_PER_ROW, 6)
     sampled_windows: bool = False
+    max_duration_seconds: int = DOWNLOAD_TIME_BUDGET
 
 
 class QueryCoverage(BaseModel):
@@ -55,6 +60,47 @@ class LiveCoverage(BaseModel):
         "complete", "tweet_limit", "request_limit", "time_limit", "provider_error", "no_progress"
     ] = "complete"
     provider_error: str | None = None
+    rate_limit_hits: int = 0
+    retry_after_seconds: int | None = None
+
+
+class RequestPacer:
+    def __init__(self):
+        self._lock = Lock()
+        self._next_request = 0.0
+
+    def wait(self, deadline: float, interval: float) -> bool:
+        while True:
+            with self._lock:
+                now = monotonic()
+                if max(now, self._next_request) >= deadline:
+                    return False
+                delay = self._next_request - now
+                if delay <= 0:
+                    self._next_request = now + interval
+                    return True
+            sleep(delay)
+
+    def defer(self, delay: float) -> None:
+        with self._lock:
+            self._next_request = max(self._next_request, monotonic() + delay)
+
+
+_pacer = RequestPacer()
+
+
+def _retry_delay(header: str | None, interval: float) -> float:
+    if header:
+        try:
+            return max(interval, int(header))
+        except ValueError:
+            try:
+                at = parsedate_to_datetime(header)
+                if at.tzinfo is not None:
+                    return max(interval, (at - datetime.now(timezone.utc)).total_seconds())
+            except (ValueError, OverflowError):
+                pass
+    return max(interval, DEFAULT_TWITTERAPI_REQUEST_INTERVAL_S)
 
 
 def compile_search(keywords: list[str], since: datetime, until: datetime) -> LiveSearchPlan:
@@ -105,9 +151,16 @@ def compile_search(keywords: list[str], since: datetime, until: datetime) -> Liv
 
 
 class TwitterApiSource:
-    def __init__(self, key: str, plan: LiveSearchPlan):
+    def __init__(
+        self,
+        key: str,
+        plan: LiveSearchPlan,
+        *,
+        min_request_interval: float = DEFAULT_TWITTERAPI_REQUEST_INTERVAL_S,
+    ):
         self.key = key
         self.plan = plan
+        self.min_request_interval = min_request_interval
         self.coverage = LiveCoverage(queries=[QueryCoverage(query=query) for query in plan.queries])
         self._tweets: list[Tweet] | None = None
 
@@ -128,9 +181,12 @@ class TwitterApiSource:
         tweets: dict[str, Tweet] = {}
         charged_rows = 0
         truncated = False
-        deadline = monotonic() + 20
+        deadline = monotonic() + self.plan.max_duration_seconds
+        rate_limited_query: int | None = None
         with httpx.Client(headers={"X-API-Key": self.key}) as client:
             while pending and coverage.requests < self.plan.max_requests and len(tweets) < limit:
+                if not _pacer.wait(deadline, self.min_request_interval):
+                    break
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     break
@@ -146,12 +202,24 @@ class TwitterApiSource:
                     response.raise_for_status()
                 except httpx.HTTPStatusError as exc:
                     status = exc.response.status_code
+                    if status == 429:
+                        delay = _retry_delay(
+                            exc.response.headers.get("Retry-After"), self.min_request_interval
+                        )
+                        _pacer.defer(delay)
+                        coverage.rate_limit_hits += 1
+                        coverage.retry_after_seconds = ceil(delay)
+                        rate_limited_query = i
+                        if not retried:
+                            pending.appendleft((i, cursor, True))
+                            continue
+                        break
                     if status in TRANSIENT_STATUS and not retried:
                         pending.append((i, cursor, True))
                         continue
                     window.status = "provider_error"
                     coverage.provider_error = f"HTTP {status}"
-                    if status in {401, 402, 403, 429}:
+                    if status in {401, 402, 403}:
                         break
                     continue
                 except httpx.RequestError:
@@ -161,6 +229,9 @@ class TwitterApiSource:
                     window.status = "provider_error"
                     coverage.provider_error = "Error de conexión"
                     continue
+                if rate_limited_query == i:
+                    rate_limited_query = None
+                    coverage.retry_after_seconds = None
                 try:
                     payload = response.json()
                     rows = payload["tweets"]
@@ -205,6 +276,9 @@ class TwitterApiSource:
                 observed[i].update(fresh_ids)
                 cursors[i].add(next_cursor)
                 pending.append((i, next_cursor, False))
+        if rate_limited_query is not None and not coverage.provider_error:
+            coverage.queries[rate_limited_query].status = "provider_error"
+            coverage.provider_error = "HTTP 429"
         coverage.unique = len(tweets)
         coverage.estimated_cost_usd = round(charged_rows * PRICE_PER_ROW, 6)
         if len(tweets) >= limit and (pending or truncated):

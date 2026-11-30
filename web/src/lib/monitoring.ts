@@ -15,6 +15,7 @@ interface LiveSearchPlan {
   max_requests: number;
   max_cost_usd: number;
   sampled_windows: boolean;
+  max_duration_seconds?: number;
 }
 
 export interface LiveCoverage {
@@ -28,6 +29,8 @@ export interface LiveCoverage {
   partial: boolean;
   reason: "complete" | "tweet_limit" | "request_limit" | "time_limit" | "provider_error" | "no_progress";
   provider_error: string | null;
+  rate_limit_hits?: number;
+  retry_after_seconds?: number | null;
 }
 
 export interface PilotScope {

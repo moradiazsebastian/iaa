@@ -449,7 +449,9 @@ class MonitoringService:
             if not settings.twitterapi_io_api_key:
                 raise SessionConflict("Configurá TWITTERAPI_IO_API_KEY para buscar en vivo.")
             live_source = TwitterApiSource(
-                settings.twitterapi_io_api_key.get_secret_value(), proposal.live_search
+                settings.twitterapi_io_api_key.get_secret_value(),
+                proposal.live_search,
+                min_request_interval=settings.twitterapi_io_min_request_interval_s,
             )
         source = ReviewedSource(
             live_source if live_source is not None else StaticSource(settings.data_path),
@@ -554,6 +556,11 @@ def _review_live_search(proposal: Proposal, result: PilotResult) -> SearchReview
     if result.stats.get("status") == "analysis_error":
         return SearchReview(
             reason="La descarga quedó registrada. Revisá la configuración del análisis antes de continuar."
+        )
+    if coverage.provider_error == "HTTP 429":
+        return SearchReview(
+            reason="TwitterAPI.io limitó las solicitudes. Podés preparar otro intento cuando termine la espera del proveedor.",
+            next_scope=scope,
         )
     if coverage.provider_error:
         return SearchReview(

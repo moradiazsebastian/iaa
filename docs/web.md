@@ -102,6 +102,11 @@ máxima es de USD 0,015 para la descarga. Si falta el período, se proponen siet
 hasta el momento de preparar el plan. Los períodos más largos se muestrean en ventanas
 de un día que se muestran antes de aprobar.
 
+El backend espacia las solicitudes por proceso y respeta `Retry-After` ante un 429.
+Cuenta los reintentos dentro de las 5 solicitudes y usa un presupuesto de descarga de 30 s.
+`TWITTERAPI_IO_MIN_REQUEST_INTERVAL_S` vale 5,1 s por defecto. Con créditos cargados
+se puede configurar en 0,1 s para permitir hasta 10 solicitudes por segundo por proceso.
+
 El resultado indica cuántos tweets devolvió el proveedor, duplicados, costo estimado y
 motivo de finalización. Si faltó cobertura o la relevancia fue baja, **Preparar otra
 búsqueda** genera una propuesta editable en el mismo chat. Cada descarga requiere

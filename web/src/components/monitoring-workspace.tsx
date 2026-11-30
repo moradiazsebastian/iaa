@@ -322,9 +322,17 @@ function DownloadReview({ coverage }: { coverage: LiveCoverage }) {
       <h3>Descarga de X</h3>
       <p>{coverage.unique} tweets únicos · {coverage.duplicates} duplicados · {coverage.requests} solicitudes · {formatUsd(coverage.estimated_cost_usd)} estimados</p>
       <p>{coverage.partial ? "Cobertura parcial · " : ""}{downloadReasons[coverage.reason]}
-        {coverage.provider_error ? ` · ${coverage.provider_error}` : ""}
+        {coverage.provider_error === "HTTP 429"
+          ? " · TwitterAPI.io limitó las solicitudes (429)"
+          : coverage.provider_error ? ` · ${coverage.provider_error}` : ""}
         {coverage.invalid ? ` · ${coverage.invalid} registros inválidos o fuera de la ventana` : ""}
       </p>
+      {Boolean(coverage.rate_limit_hits) && (
+        <p className="monitor-thread-note">
+          Respuestas 429: {coverage.rate_limit_hits}
+          {coverage.retry_after_seconds != null && ` · Espera antes de reintentar: ${coverage.retry_after_seconds} s`}
+        </p>
+      )}
       <details>
         <summary>Ver cobertura por consulta</summary>
         <ul className="monitor-keywords">

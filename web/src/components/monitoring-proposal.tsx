@@ -140,7 +140,9 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
             {models.length > 0 && <div><dt>Modelos</dt><dd>{models.join(", ")}</dd></div>}
             {proposal.max_cost_usd !== null && <div><dt>Presupuesto de referencia</dt><dd>{formatUsd(proposal.max_cost_usd)}</dd></div>}
             {proposal.live_search && (
-              <div><dt>Descarga</dt><dd>Hasta {proposal.live_search.max_requests} solicitudes · {formatUsd(proposal.live_search.max_cost_usd)} estimados</dd></div>
+              <div><dt>Descarga</dt><dd>Hasta {proposal.live_search.max_requests} solicitudes
+                {proposal.live_search.max_duration_seconds && ` · ${proposal.live_search.max_duration_seconds} s de descarga`}
+                {" · "}{formatUsd(proposal.live_search.max_cost_usd)} estimados</dd></div>
             )}
           </dl>
           {proposal.live_search && (

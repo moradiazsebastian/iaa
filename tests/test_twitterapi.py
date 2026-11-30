@@ -9,6 +9,20 @@ START = datetime(2023, 1, 1, tzinfo=timezone.utc)
 END = datetime(2023, 1, 2, tzinfo=timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
+    elapsed = 0.0
+
+    def advance(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+
+    monkeypatch.setattr(twitterapi, "monotonic", lambda: elapsed)
+    monkeypatch.setattr(twitterapi, "sleep", advance)
+    monkeypatch.setattr(twitterapi, "_pacer", twitterapi.RequestPacer())
+    return lambda: elapsed
+
+
 def tweet(tweet_id):
     return {
         "id": str(tweet_id),
@@ -87,6 +101,48 @@ def test_retries_use_the_approved_request_budget(monkeypatch):
     source = twitterapi.TwitterApiSource("test", plan)
     assert len(source.search(["debate"])) == 1
     assert len(requests) == 2 and source.coverage.reason == "request_limit"
+
+
+def test_rate_limit_retry_keeps_cursor_and_honors_retry_after(monkeypatch, clock):
+    requests = mock_provider(
+        monkeypatch,
+        page([tweet(1)], "next"),
+        httpx.Response(429, headers={"Retry-After": "7"}),
+        page([tweet(2)]),
+    )
+    source = twitterapi.TwitterApiSource("test", twitterapi.compile_search(["debate"], START, END))
+    assert len(source.search(["debate"])) == 2
+    assert [request.url.params.get("cursor") for request in requests] == [None, "next", "next"]
+    assert clock() == pytest.approx(12.1)
+    assert source.coverage.rate_limit_hits == 1
+    assert source.coverage.retry_after_seconds is None and not source.coverage.partial
+
+
+@pytest.mark.parametrize("retry_after, max_requests", [("60", 5), ("2", 2)])
+def test_preserves_partial_tweets_when_retry_exceeds_budget(
+    monkeypatch, clock, retry_after, max_requests
+):
+    requests = mock_provider(
+        monkeypatch,
+        page([tweet(1)], "next"),
+        httpx.Response(429, headers={"Retry-After": retry_after}),
+    )
+    plan = twitterapi.compile_search(["debate"], START, END).model_copy(
+        update={"max_requests": max_requests}
+    )
+    source = twitterapi.TwitterApiSource("test", plan)
+    assert len(source.search(["debate"])) == 1
+    assert len(requests) == 2 and clock() == pytest.approx(5.1)
+    assert source.coverage.partial and source.coverage.provider_error == "HTTP 429"
+    assert source.coverage.retry_after_seconds == max(6, int(retry_after))
+
+
+def test_pacing_is_shared_for_consecutive_pilots(monkeypatch, clock):
+    mock_provider(monkeypatch, page([tweet(1)]), page([tweet(2)]))
+    plan = twitterapi.compile_search(["debate"], START, END)
+    for _ in range(2):
+        twitterapi.TwitterApiSource("test", plan, min_request_interval=0.1).search(["debate"])
+    assert clock() == pytest.approx(0.1)
 
 
 def test_credit_error_keeps_partial_results_and_does_not_retry(monkeypatch):
