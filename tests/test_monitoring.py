@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from threading import Event
@@ -617,6 +618,266 @@ def test_orchestrator_plans_from_message_without_search(client, monkeypatch):
     assert result["proposal"]["scope"]["keywords"] == ["debate"]
     assert result["proposal"]["models"]["label_topics"].startswith("openai:")
     assert result["proposal"]["max_llm_calls"] > 0
+
+
+def test_orchestrator_reviews_each_round_and_waits_for_new_approval(client, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+    rounds = []
+    reviews = []
+
+    class Orchestrator:
+        def __init__(self, settings):
+            pass
+
+        def structured(self, schema, system, user, *, task):
+            assert schema is monitoring.SearchReviewIntent and task == "orchestrate"
+            evidence = json.loads(user)
+            reviews.append(evidence)
+            if not evidence["previous"]:
+                return schema(
+                    action="reformulate", reason="Falta la reacción al voto.", keywords=["voto"]
+                )
+            return schema(action="close", reason="Las dos rondas cubren el debate y la votación.")
+
+    def execute(_, state, proposal):
+        rounds.append(proposal.scope.keywords)
+        return monitoring.PilotResult(
+            topics=[],
+            assignments=[],
+            stats={"status": "succeeded", "n_tweets": 18},
+            trace={"cost_usd": 0, "cost_complete": True},
+            coverage=monitoring.Coverage(
+                retrieved=24,
+                duplicates=0,
+                included=18,
+                relevance={"relevant": 18, "irrelevant": 6, "uncertain": 0},
+                retrieved_by_keyword={},
+                included_by_keyword={},
+                classified_by_model=24,
+            ),
+        )
+
+    monkeypatch.setattr(monitoring, "LLM", Orchestrator)
+    monkeypatch.setattr(monitoring.MonitoringService, "_execute", execute)
+    state = client.post("/api/sessions", json={}).json()
+    path = f"/api/sessions/{state['id']}"
+    planned = client.post(
+        f"{path}/messages", json={"content": "Debate y votación", "keywords": ["debate"]}
+    ).json()
+    assert rounds == reviews == []
+    completed = decide(client, planned, "approve").json()
+    assert completed["status"] == "completed"
+    assert completed["review"]["next_scope"]["keywords"] == ["voto"]
+    assert completed["review"]["trace"]["status"] == "succeeded"
+    assert completed["review"]["trace_spans"][0]["name"] == "review_search"
+    assert reviews[0]["current"]["relevance"]["included"] == 18
+    assert rounds == [["debate"]]
+
+    next_plan = client.post(f"{path}/next-search").json()
+    assert next_plan["status"] == "awaiting_approval" and rounds == [["debate"]]
+    assert decide(client, planned, "approve").json() == next_plan
+    final = decide(client, next_plan, "approve").json()
+    assert rounds == [["debate"], ["voto"]]
+    assert reviews[1]["previous"][0]["scope"]["keywords"] == ["debate"]
+    assert final["review"]["next_scope"] is None
+    assert final["review"]["reason"].startswith("Las dos rondas")
+    assert client.get(path).json() == final
+
+
+@pytest.mark.parametrize("behavior", ["repeated", "provider_failure", "exhausted"])
+def test_search_review_falls_back_with_completed_results(client, monkeypatch, behavior):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+    settings = api._settings().model_copy(update={"max_cost_usd": 0.01})
+    service = monitoring.MonitoringService(store=None, settings=settings)
+    scope = monitoring.PilotScope(theme="Debate presidencial", keywords=["debate"])
+    state = monitoring.MonitoringSession(
+        id="test", created_at=datetime.now(timezone.utc), use_llm=True, status="completed"
+    )
+    proposal = service._proposal(state, scope, "Buscar debate.")
+
+    class Orchestrator:
+        def __init__(self, settings):
+            assert behavior != "exhausted"
+
+        def structured(self, schema, system, user, *, task):
+            if behavior == "provider_failure":
+                raise RuntimeError("provider unavailable")
+            return schema(action="reformulate", reason="Repetir.", keywords=["DEBATE"])
+
+    monkeypatch.setattr(monitoring, "LLM", Orchestrator)
+    result = monitoring.PilotResult(
+        topics=[],
+        assignments=[],
+        stats={"status": "no_matches", "n_tweets": 0},
+        trace={"cost_usd": 0.01 if behavior == "exhausted" else 0, "cost_complete": True},
+        coverage=monitoring.Coverage(
+            retrieved=0,
+            duplicates=0,
+            included=0,
+            relevance={},
+            retrieved_by_keyword={},
+            included_by_keyword={},
+            classified_by_model=0,
+        ),
+    )
+    review = service._review_search(state, proposal, result)
+    if behavior == "exhausted":
+        assert review is None
+    else:
+        assert review.next_scope is None and review.trace["status"] == "degraded"
+    assert result.stats["status"] == "no_matches"
+
+
+def test_reclassification_reuses_saved_corpus_and_requires_own_approval(client, monkeypatch):
+    initial = pilot(client)
+    state = decide(client, initial, "approve").json()
+    path = f"/api/sessions/{state['id']}"
+    body = {"kind": "reclassify", "classification": "local"}
+    monkeypatch.setattr(
+        monitoring.StaticSource, "search", lambda *a, **k: pytest.fail("Consultó la fuente")
+    )
+    response = client.post(f"{path}/analysis-actions", json=body)
+    assert response.status_code == 200
+    pending = response.json()
+    action = pending["pending_analysis"]
+    assert pending["status"] == "awaiting_approval" and pending["result"] == state["result"]
+    assert action["estimated_llm_cost_usd"] == 0 and action["messages"] > 0
+    assert client.post(f"{path}/analysis-actions", json=body).status_code == 409
+    rejected = client.post(
+        f"{path}/decisions", json={"proposal_id": action["id"], "action": "reject"}
+    ).json()
+    assert rejected["status"] == "completed" and rejected["result"] == state["result"]
+    assert rejected["analysis_executions"][0]["status"] == "rejected"
+    new_action = client.post(f"{path}/analysis-actions", json=body).json()["pending_analysis"]
+    decision = {"proposal_id": new_action["id"], "action": "approve"}
+    approved = client.post(f"{path}/decisions", json=decision).json()
+    assert approved["status"] == "completed" and approved["pending_analysis"] is None
+    assert approved["result"]["topic_version_id"] == new_action["id"]
+    assert approved["result"]["topic_versions"][0]["id"] == state["proposal"]["id"]
+    assert approved["result"]["trace"] == state["result"]["trace"]
+    assert approved["analysis_executions"][-1]["status"] == "completed"
+    assert client.post(f"{path}/decisions", json=decision).json() == approved
+    assert client.get(path).json() == approved
+
+
+def test_split_action_is_bound_to_the_result_and_keeps_previous_version(client, monkeypatch):
+    from foco_social.monitoring import Topic
+
+    messages = [
+        f"{category} {category} {category} {variant}"
+        for category in ("transporte tren estación", "escuela aula docente")
+        for variant in ("propuesta", "planificación", "proyecto")
+        for _ in range(2)
+    ]
+    fake_result = monitoring.PilotResult(
+        topics=[
+            Topic(
+                path="1",
+                name="Servicios",
+                description="",
+                level=1,
+                n_tweets=12,
+                share_of_parent=1,
+                share_of_total=1,
+            )
+        ],
+        assignments=[
+            {"id": str(i), "text": message, "topic_path": "1", "topic": "Servicios", "subtopic": ""}
+            for i, message in enumerate(messages)
+        ],
+        stats={"status": "succeeded", "n_tweets": 12},
+        trace={"cost_usd": 0, "llm_calls": 0, "cost_complete": True},
+    )
+    monkeypatch.setattr(monitoring.MonitoringService, "_execute", lambda *args: fake_result)
+    planned = pilot(client)
+    initial = decide(client, planned, "approve").json()
+    path = f"/api/sessions/{initial['id']}"
+    assert (
+        client.post(
+            f"{path}/analysis-actions", json={"kind": "split_topic", "topic_path": "99"}
+        ).status_code
+        == 409
+    )
+    split = client.post(
+        f"{path}/analysis-actions", json={"kind": "split_topic", "topic_path": "1"}
+    ).json()
+    execution_id = split["pending_analysis"]["id"]
+    assert split["result"] == initial["result"]
+    decision = {"proposal_id": execution_id, "action": "approve"}
+    refined = client.post(f"{path}/decisions", json=decision).json()
+    assert refined["analysis_executions"][-1]["status"] == "completed"
+    assert {topic["path"] for topic in refined["result"]["topics"]} == {"1", "1.1", "1.2"}
+    assert refined["result"]["topic_versions"][0]["id"] == initial["proposal"]["id"]
+    assert refined["summary"]["rounds"][0]["unique_messages"] == 12
+    assert client.post(f"{path}/decisions", json=decision).json() == refined
+
+
+def test_session_budget_stops_live_search_before_any_download(client, monkeypatch):
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake-tweet-test")
+    monkeypatch.setenv("MONITORING_MAX_COST_USD", "0.005")
+    monkeypatch.setattr(
+        monitoring, "run_analysis", lambda *a, **k: pytest.fail("Buscó fuera de presupuesto")
+    )
+    draft = client.post(
+        "/api/sessions", json={"use_llm": False, "source": "auto", "max_cost_usd": 1}
+    ).json()
+    path = f"/api/sessions/{draft['id']}"
+    state = client.post(
+        f"{path}/messages", json={"content": "Debate", "keywords": ["debate"]}
+    ).json()
+    assert state["summary"]["limit_usd"] == state["summary"]["remaining_usd"] == 0.005
+    assert state["proposal"]["live_search"]["max_cost_usd"] == 0.015
+    denied = decide(client, state, "approve")
+    assert denied.status_code == 409 and "saldo" in denied.json()["detail"]
+    unchanged = client.get(path).json()
+    assert unchanged["status"] == "awaiting_approval" and unchanged["decisions"] == []
+    smaller = decide(
+        client, state, "edit", scope={**state["proposal"]["scope"], "max_download_requests": 1}
+    ).json()
+    assert smaller["proposal"]["live_search"]["max_cost_usd"] == 0.003
+
+
+def test_session_records_cost_for_planning_and_stops_before_search(client, monkeypatch):
+    from foco_social.observability import get_tracer
+
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+    monkeypatch.setenv("LLM_PRICES", '{"synthetic": [1.0, 1.0]}')
+
+    class Orchestrator:
+        def __init__(self, settings):
+            pass
+
+        def structured(self, schema, system, user, *, task):
+            tracer = get_tracer()
+            with tracer.span("llm.orchestrate", "llm") as span:
+                tracer.record_usage(span, "openai", "synthetic", 5100, 0)
+            return schema(
+                theme="Debate", keywords=["debate"], since=None, until=None, reason="Buscar."
+            )
+
+    monkeypatch.setattr(monitoring, "LLM", Orchestrator)
+    monkeypatch.setattr(
+        monitoring, "run_analysis", lambda *a, **k: pytest.fail("Buscó fuera de presupuesto")
+    )
+    state = client.post("/api/sessions", json={"max_cost_usd": 0.005}).json()
+    path = f"/api/sessions/{state['id']}"
+    state = client.post(f"{path}/messages", json={"content": "Debate"}).json()
+    assert state["summary"]["llm_cost_usd"] == 0.0051
+    assert state["summary"]["remaining_usd"] == 0
+    denied = client.post(
+        f"{path}/turns",
+        json={
+            "id": str(uuid4()),
+            "proposal_id": state["proposal"]["id"],
+            "content": "Aprobar el plan",
+        },
+    ).json()
+    assert "saldo" in denied["turns"][-1]["reply"]
+    assert denied["decisions"] == [] and denied["status"] == "awaiting_approval"
+    assert client.get(path).json()["summary"] == denied["summary"]
 
 
 @pytest.mark.parametrize(

@@ -36,6 +36,7 @@ from foco_social.monitoring import (
     SessionStore,
     Situation,
 )
+from foco_social.monitoring_actions import AnalysisRequest
 from foco_social.runner import run_analysis
 from foco_social.schemas import KeywordPlan, Topic
 from foco_social.sources import StaticSource
@@ -388,12 +389,17 @@ Monitor = Annotated[MonitoringService, Depends(_monitoring)]
 
 @app.post("/api/sessions", status_code=201)
 def create_session(req: SessionCreate, monitor: Monitor) -> MonitoringSession:
-    if req.source == "auto":
-        req = SessionCreate(
-            use_llm=req.use_llm,
-            source="twitterapi" if monitor.settings.twitterapi_io_api_key else "dataset",
-        )
-    return monitor.store.create(req)
+    source = req.source
+    if source == "auto":
+        source = "twitterapi" if monitor.settings.twitterapi_io_api_key else "dataset"
+    caps = [
+        limit
+        for limit in (req.max_cost_usd, monitor.settings.monitoring_max_cost_usd)
+        if limit is not None
+    ]
+    return monitor.store.create(
+        req.model_copy(update={"source": source, "max_cost_usd": min(caps, default=None)})
+    )
 
 
 @app.get("/api/sessions/{session_id}")
@@ -427,6 +433,16 @@ def send_followup(session_id: str, req: FollowupRequest, monitor: Monitor) -> Mo
 def propose_next_search(session_id: str, monitor: Monitor) -> MonitoringSession:
     try:
         return monitor.propose_next_search(session_id)
+    except LLMConfigurationError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@app.post("/api/sessions/{session_id}/analysis-actions")
+def propose_analysis_action(
+    session_id: str, req: AnalysisRequest, monitor: Monitor
+) -> MonitoringSession:
+    try:
+        return monitor.propose_analysis(session_id, req)
     except LLMConfigurationError as exc:
         raise HTTPException(503, str(exc)) from exc
 

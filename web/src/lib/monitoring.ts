@@ -92,6 +92,31 @@ export interface PilotProposal {
   live_search?: LiveSearchPlan | null;
 }
 
+export type AnalysisRequest =
+  | {kind: "split_topic"; topic_path: string}
+  | {kind: "reclassify"; classification: Classifier; sentiment_target?: string | null};
+
+export interface AnalysisProposal {
+  id: string;
+  search_id: string;
+  result_version_id: string;
+  scope: AnalysisRequest;
+  reason: string;
+  messages: number;
+  models: Record<string, string>;
+  max_llm_calls: number;
+  max_cost_usd: number | null;
+  estimated_llm_cost_usd: number | null;
+}
+
+export interface AnalysisExecution {
+  proposal: AnalysisProposal;
+  status: "completed" | "unchanged" | "rejected" | "failed";
+  reason: string;
+  trace?: Omit<TraceSummary, "errors"> | null;
+  trace_spans?: TraceSpan[];
+}
+
 export interface TweetReview {
   id: string;
   text: string;
@@ -125,6 +150,8 @@ export interface PilotResult {
   live_coverage?: LiveCoverage | null;
   trace: Omit<TraceSummary, "status" | "errors"> & { status: PilotResult["stats"]["status"] };
   trace_spans?: TraceSpan[];
+  topic_version_id?: string | null;
+  topic_versions?: { id: string; topics: Topic[]; assignments: Record<string, string> }[];
 }
 
 export interface MonitoringSession {
@@ -137,10 +164,29 @@ export interface MonitoringSession {
   decisions: RecordedDecision[];
   result: PilotResult | null;
   error: string | null;
-  review?: { reason: string; next_scope: PilotScope | null } | null;
+  review?: {
+    reason: string; next_scope: PilotScope | null; split_topic_path?: string | null;
+    trace?: Omit<TraceSummary, "errors"> | null; trace_spans?: TraceSpan[];
+  } | null;
   previous_pilots?: { proposal: PilotProposal; result: PilotResult }[];
   turns?: ConversationTurn[];
   superseded_plans?: PilotProposal[];
+  pending_analysis?: AnalysisProposal | null;
+  analysis_executions?: AnalysisExecution[];
+  summary?: MonitoringSummary;
+}
+
+export interface MonitoringSummary {
+  rounds: { search_id: string; unique_messages: number; new_messages: number; new_relevant: number | null; new_topic_labels: string[]; coverage_gap: string | null }[];
+  unique_messages: number;
+  unique_relevant: number;
+  llm_cost_usd: number;
+  download_cost_usd: number;
+  known_total_usd: number;
+  llm_calls: number;
+  cost_complete: boolean;
+  limit_usd: number | null;
+  remaining_usd: number | null;
 }
 
 export const sessionPath = (id: string) => `/api/sessions/${encodeURIComponent(id)}`;
@@ -175,4 +221,11 @@ export function sendFollowup(id: string, request: FollowupRequest) {
 
 export function proposeNextSearch(id: string) {
   return requestJson<MonitoringSession>(`${sessionPath(id)}/next-search`, { method: "POST" });
+}
+
+export function proposeAnalysis(id: string, request: AnalysisRequest) {
+  return requestJson<MonitoringSession>(`${sessionPath(id)}/analysis-actions`, {
+    method: "POST",
+    body: JSON.stringify(request),
+  });
 }

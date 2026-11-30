@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     # Observabilidad
     trace_full_prompts: bool = False  # por defecto los prompts se guardan truncados
     max_cost_usd: float | None = None  # presupuesto por corrida; None = sin límite
+    monitoring_max_cost_usd: float | None = Field(None, gt=0)
     llm_prices: dict[str, tuple[float, float]] = {}  # USD por millón de tokens (in, out)
 
     runs_dir: Path = Path("runs")

@@ -17,8 +17,8 @@ import { TraceTimeline } from "@/components/trace-view";
 import { ApiError, fetchAnalysisOptions, historyErrorMessage, requestJson } from "@/lib/api";
 import { formatNumber, formatSeconds, formatUsd } from "@/lib/format";
 import {
-  createSession, proposeNextSearch, resolveProposal, sendFollowup, sendSituation, sessionPath,
-  type FollowupRequest, type LiveCoverage, type MonitoringSession, type PilotResult, type RecordedDecision,
+  createSession, proposeAnalysis, proposeNextSearch, resolveProposal, sendFollowup, sendSituation, sessionPath,
+  type AnalysisRequest, type Classifier, type FollowupRequest, type LiveCoverage, type MonitoringSession, type MonitoringSummary, type PilotResult, type RecordedDecision,
 } from "@/lib/monitoring";
 import { monitoringTurns } from "@/lib/monitoring-thread";
 
@@ -271,7 +271,7 @@ export function MonitoringWorkspace() {
         return;
       }
       if (!mayFollowUp || !session.proposal) return;
-      const proposalId = session.proposal.id;
+      const proposalId = session.pending_analysis?.id ?? session.proposal.id;
       const last = retry.current;
       const request: FollowupRequest = last?.proposal_id === proposalId && last.content === text
         ? last
@@ -308,7 +308,35 @@ export function MonitoringWorkspace() {
             if (turn.kind === "reply") return <MessagePrimitive.Root className="chat-message-row"><FocoTurn><p className="chat-followup">{turn.content}</p></FocoTurn></MessagePrimitive.Root>;
             if (turn.kind === "decision") return <MessagePrimitive.Root className="chat-message-row"><DecisionTurn record={turn.record} /></MessagePrimitive.Root>;
             if (turn.kind === "result") return <MessagePrimitive.Root className="chat-message-row"><FocoTurn><MonitoringResults result={turn.result} /></FocoTurn></MessagePrimitive.Root>;
-            const pending = turn.current && session.status === "awaiting_approval";
+            if (turn.kind === "analysis") {
+              const { proposal, execution } = turn;
+              const title = proposal.scope.kind === "split_topic" ? "Dividir tópico" : "Reclasificar mensajes";
+              return <MessagePrimitive.Root className="chat-message-row"><FocoTurn>
+                <section className="monitor-proposal" aria-label={title}>
+                  <h3>{title}</h3>
+                  <p>{proposal.reason}</p>
+                  <p className="monitor-thread-note">{formatNumber(proposal.messages)} mensajes guardados · {proposal.max_llm_calls} llamadas previstas a IA · descarga {formatUsd(0)}</p>
+                  <p className="monitor-thread-note">{proposal.estimated_llm_cost_usd == null ? "Costo de IA sin estimación disponible" : `Costo estimado de IA ${formatUsd(proposal.estimated_llm_cost_usd)}`}{proposal.max_cost_usd != null ? ` · Límite de IA ${formatUsd(proposal.max_cost_usd)}` : ""}</p>
+                  {proposal.scope.kind === "reclassify" && <p>{classifierLabels[proposal.scope.classification]}{proposal.scope.sentiment_target ? ` · ${proposal.scope.sentiment_target}` : ""}</p>}
+                  {execution ? (
+                    <>
+                      <p className="monitor-thread-note">{execution.reason}</p>
+                      {Boolean(execution.trace_spans?.length) && execution.trace && (
+                        <details><summary>Ver ejecución de la acción</summary>
+                          <TraceTimeline summary={execution.trace} spans={execution.trace_spans ?? []} labels={executionLabels} />
+                        </details>
+                      )}
+                    </>
+                  ) : <div className="monitor-actions">
+                    <button type="button" className="primary-button" disabled={isLocked}
+                      onClick={() => void update(() => resolveProposal(id, { action: "approve", proposal_id: proposal.id }), "running")}>Aprobar y ejecutar</button>
+                    <button type="button" className="secondary-button" disabled={isLocked}
+                      onClick={() => void update(() => resolveProposal(id, { action: "reject", proposal_id: proposal.id }), "saving")}>Rechazar</button>
+                  </div>}
+                </section>
+              </FocoTurn></MessagePrimitive.Root>;
+            }
+            const pending = turn.current && !session.pending_analysis && session.status === "awaiting_approval";
             const widget = (
               <MonitoringProposal proposal={turn.proposal} pending={pending} busy={isLocked}
                 onDecision={(decision) => update(
@@ -330,13 +358,33 @@ export function MonitoringWorkspace() {
           {session.review && (
             <FocoTurn>
               <p className="chat-followup">{session.review.reason}</p>
-              {session.review.next_scope && (
+              {session.review.trace && Boolean(session.review.trace_spans?.length) && (
+                <details className="monitor-review"><summary>Ver ejecución de la autorrevisión</summary>
+                  <TraceTimeline summary={session.review.trace} spans={session.review.trace_spans ?? []} labels={executionLabels} />
+                </details>
+              )}
+              {session.review.next_scope && !session.pending_analysis && (
                 <button type="button" className="secondary-button" disabled={isLocked}
                   onClick={() => void update(() => proposeNextSearch(id), "saving")}>
                   Preparar otra búsqueda
                 </button>
               )}
+              {session.review.split_topic_path && !session.pending_analysis && session.status === "completed" && (
+                <button type="button" className="secondary-button" disabled={isLocked}
+                  onClick={() => void update(() => proposeAnalysis(id, { kind: "split_topic", topic_path: session.review?.split_topic_path ?? "" }), "saving")}>
+                  Preparar división del tópico {session.review.split_topic_path}
+                </button>
+              )}
             </FocoTurn>
+          )}
+          {session.status === "completed" && Boolean(session.result?.tweet_reviews?.length) && (
+            <FocoTurn><ReclassificationForm
+              classifiers={session.proposal?.classification_options ?? ["local"]} busy={isLocked}
+              onSubmit={(request) => void update(() => proposeAnalysis(id, request), "saving")}
+            /></FocoTurn>
+          )}
+          {session.summary && (session.summary.rounds.length > 0 || session.summary.limit_usd !== null) && (
+            <FocoTurn><SessionSummary summary={session.summary} /></FocoTurn>
           )}
           <ThreadPrimitive.ScrollToBottom className="chat-scroll-button" aria-label="Ir al último mensaje">
             <ArrowDown aria-hidden="true" />
@@ -359,6 +407,52 @@ export function MonitoringWorkspace() {
   );
 }
 
+const classifierLabels: Record<Classifier, string> = {
+  local: "Reglas locales", structured: "Modelo con salida estructurada", decisions: "API Decisions",
+};
+
+function SessionSummary({ summary }: { summary: MonitoringSummary }) {
+  return <section className="monitor-proposal" aria-label="Resumen de la sesión">
+    <h3>Resumen de la sesión</h3>
+    <p>{formatNumber(summary.rounds.length)} rondas · {formatNumber(summary.unique_messages)} mensajes únicos · {formatNumber(summary.unique_relevant)} relevantes</p>
+    <p>{summary.cost_complete ? "Costo estimado" : "Costo estimado parcial"} {formatUsd(summary.known_total_usd)}
+      {summary.limit_usd != null && ` · Presupuesto ${formatUsd(summary.limit_usd)}`}
+      {summary.remaining_usd != null && ` · Saldo ${formatUsd(summary.remaining_usd)}`}
+    </p>
+    <details className="monitor-review">
+      <summary>Ver aporte de las rondas y costos</summary>
+      <p>Descargas {formatUsd(summary.download_cost_usd)} · IA {formatUsd(summary.llm_cost_usd)} en {formatNumber(summary.llm_calls)} llamadas</p>
+      <ol>{summary.rounds.map((round, index) => <li key={round.search_id}>
+        <strong>Ronda {index + 1}</strong> · {formatNumber(round.new_messages)} mensajes nuevos de {formatNumber(round.unique_messages)} recuperados
+        {round.new_relevant != null && ` · ${formatNumber(round.new_relevant)} relevantes detectados por primera vez`}
+        {round.new_topic_labels.length > 0 && <p>Títulos de tópicos nuevos: {round.new_topic_labels.join(", ")}.</p>}
+        {round.coverage_gap && <p>{round.coverage_gap}</p>}
+      </li>)}</ol>
+    </details>
+  </section>;
+}
+
+function ReclassificationForm({ classifiers, busy, onSubmit }: {
+  classifiers: Classifier[]; busy: boolean; onSubmit: (request: AnalysisRequest) => void;
+}) {
+  const [classifier, setClassifier] = useState<Classifier>(classifiers[0]);
+  return <details className="monitor-review">
+    <summary>Reclasificar mensajes guardados</summary>
+    <form className="monitor-scope-form" onSubmit={(event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      onSubmit({ kind: "reclassify", classification: classifier,
+        sentiment_target: classifier === "local" ? null : String(data.get("sentiment") ?? "").trim() || null });
+    }}>
+      <label>Clasificador <select value={classifier} onChange={(event) => setClassifier(event.target.value as Classifier)}>
+        {classifiers.map((mode) => <option key={mode} value={mode}>{classifierLabels[mode]}</option>)}
+      </select></label>
+      {classifier !== "local" && <label>Aspecto para analizar sentimiento <input name="sentiment" maxLength={100} /></label>}
+      <button type="submit" className="secondary-button" disabled={busy}>Preparar reclasificación</button>
+    </form>
+  </details>;
+}
+
 const executionLabels = {
   run: "Búsqueda y análisis",
   plan_queries: "Preparar consultas",
@@ -366,6 +460,7 @@ const executionLabels = {
   retrieve: "Recuperar mensajes",
   search: "Buscar mensajes",
   review_tweets: "Revisar relevancia y sentimiento",
+  review_search: "Evaluar hallazgos y cobertura",
   split_topic: "Detectar y refinar tópicos",
   "fit.kmeans": "Agrupar mensajes",
   degraded: "Completada con limitaciones",
@@ -379,10 +474,22 @@ const executionLabels = {
 function MonitoringResults({ result }: { result: PilotResult }) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [view, setView] = useState<"topics" | "tweets" | "coverage" | "execution">("topics");
+  const [versionId, setVersionId] = useState("");
   const tweetsButton = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const panelId = useId();
-  const { stats, topics, assignments, trace } = result;
+  const { stats, trace } = result;
+  const previous = result.topic_versions?.find((version) => version.id === versionId);
+  const topics = previous?.topics ?? result.topics;
+  const assignments = useMemo(() => {
+    if (!previous) return result.assignments;
+    const names = new Map(previous.topics.map(({ path, name }) => [path, name]));
+    const texts = new Map([...result.assignments, ...(result.tweet_reviews ?? [])].map(({ id, text }) => [id, text]));
+    return Object.entries(previous.assignments).map(([id, path]) => ({
+      id, topic_path: path, text: texts.get(id) ?? "",
+      topic: names.get(path.split(".")[0]) ?? "(sin tópico)", subtopic: path.includes(".") ? names.get(path) ?? "" : "",
+    }));
+  }, [previous, result]);
   const emptyMessage = {
     no_matches: "La búsqueda no encontró mensajes en el alcance aprobado.",
     no_relevant: "Los mensajes recuperados quedaron fuera del análisis por relevancia.",
@@ -402,9 +509,19 @@ function MonitoringResults({ result }: { result: PilotResult }) {
     <section className="monitor-results" aria-labelledby={titleId}>
       <h2 id={titleId}>Resultados de la búsqueda</h2>
       <p className="monitor-result-summary">
-        {formatNumber(stats.n_tweets)} mensajes · {formatNumber(topics.length)} tópicos
+        {formatNumber(previous ? assignments.length : stats.n_tweets)} mensajes · {formatNumber(topics.length)} tópicos
         {stats.seconds === undefined ? "" : ` · ${formatSeconds(stats.seconds)}`}
       </p>
+      {Boolean(result.topic_versions?.length) && (
+        <label className="monitor-thread-note">Versión de tópicos <select value={versionId} onChange={(event) => {
+          setVersionId(event.target.value);
+          setSelectedPath(null);
+          setView("topics");
+        }}>
+          <option value="">Actual</option>
+          {result.topic_versions?.map((version, index) => <option key={version.id} value={version.id}>Versión {index + 1}</option>)}
+        </select></label>
+      )}
       {emptyMessage && <p className="chat-result-notice">{emptyMessage}</p>}
       {result.live_coverage?.partial && <p className="chat-result-notice">La descarga tuvo cobertura parcial.</p>}
       {stats.status === "degraded" && <p className="monitor-thread-note">El análisis terminó con algunos pasos sin IA.</p>}
@@ -417,7 +534,7 @@ function MonitoringResults({ result }: { result: PilotResult }) {
         ))}
       </div>
       <div id={panelId} className="chat-result-panel">
-        {view === "topics" && !emptyMessage && (
+        {view === "topics" && (!emptyMessage || previous) && (
           <TopicTree topics={topics} selectedPath={selectedPath} onSelectPath={(path) => {
             setSelectedPath(path);
             setView("tweets");
@@ -427,7 +544,7 @@ function MonitoringResults({ result }: { result: PilotResult }) {
         {view === "tweets" && (
           <>
             <AssignmentTable assignments={assignments} selectedPath={selectedPath} onClearFilter={() => setSelectedPath(null)} />
-            {result.coverage && <MessageReview result={result} />}
+            {result.coverage && !previous && <MessageReview result={result} />}
           </>
         )}
         {view === "coverage" && (

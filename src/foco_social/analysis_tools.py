@@ -106,6 +106,7 @@ class TopicClusterer:
         level: int = 1,
         total_tweets: int | None = None,
         presplit: dict[str, int] | None = None,
+        min_subtopic_messages: int | None = None,
     ) -> TopicSplit | None:
         """Devuelve una división y sus asignaciones locales, o None si no se puede dividir.
 
@@ -126,6 +127,10 @@ class TopicClusterer:
             span.set_input(n_texts=len(texts), k=n_topics if n_topics is not None else "auto")
             if use_presplit:
                 fit = fit_presplit(texts, [presplit[i] for i in ids], n_topics, self.settings)
+            elif min_subtopic_messages is not None:
+                fit = fit_topics(
+                    texts, n_topics, self.settings, min_cluster_size=min_subtopic_messages
+                )
             else:
                 fit = fit_topics(texts, n_topics, self.settings)
             if fit is not None:
@@ -138,10 +143,21 @@ class TopicClusterer:
         if fit is None or len(set(fit.labels.tolist())) < 2:
             tracer.event("not_split", reason="sin estructura suficiente", n_tweets=len(ids))
             return None
+        if (
+            min_subtopic_messages is not None
+            and np.unique(fit.labels, return_counts=True)[1].min() < min_subtopic_messages
+        ):
+            tracer.event("not_split", reason="subtópico con pocos mensajes")
+            return None
 
         names = self._label(theme, parent_path, parent_name, tweets, fit.labels)
         labels = self._reassign_ambiguous(fit.confidence, fit.labels, texts, names)
         cluster_ids, sizes = np.unique(labels, return_counts=True)
+        if min_subtopic_messages is not None and (
+            len(sizes) < 2 or sizes.min() < min_subtopic_messages
+        ):
+            tracer.event("not_split", reason="subtópicos insuficientes después de la revisión")
+            return None
         order = cluster_ids[np.argsort(-sizes, kind="stable")]
         prefix = f"{parent_path}." if parent_path else ""
         total = len(tweets) if total_tweets is None else total_tweets

@@ -1,11 +1,12 @@
-import type { ConversationTurn, MonitoringSession, PilotProposal, PilotResult, RecordedDecision } from "./monitoring";
+import type { AnalysisExecution, AnalysisProposal, ConversationTurn, MonitoringSession, PilotProposal, PilotResult, RecordedDecision } from "./monitoring";
 
 export type MonitoringTurn =
   | { kind: "message"; id: string; content: string }
   | { kind: "reply"; id: string; content: string }
   | { kind: "decision"; id: string; record: RecordedDecision }
   | { kind: "plan"; id: string; proposal: PilotProposal; current: boolean; replaced?: boolean }
-  | { kind: "result"; id: string; result: PilotResult };
+  | { kind: "result"; id: string; result: PilotResult }
+  | { kind: "analysis"; id: string; proposal: AnalysisProposal; execution?: AnalysisExecution };
 
 export function monitoringTurns(session: MonitoringSession): MonitoringTurn[] {
   const turns: MonitoringTurn[] = session.messages.map(({ content }, index) => ({
@@ -38,6 +39,14 @@ export function monitoringTurns(session: MonitoringSession): MonitoringTurn[] {
   let cursor = 0;
   const appendDecision = (record: RecordedDecision) => {
     const id = record.decision.proposal_id;
+    const execution = session.analysis_executions?.find(({ proposal }) => proposal.id === id);
+    if (execution) {
+      appendFollowups(id, true);
+      turns.push({ kind: "analysis", id: `analysis-${id}`, proposal: execution.proposal, execution });
+      appendFollowups(id, false);
+      return;
+    }
+    if (session.pending_analysis?.id === id) return;
     const replaced = superseded.get(id);
     if (replaced) {
       turns.push({ kind: "plan", id: `plan-${id}`, proposal: replaced, current: false, replaced: record.decision.action === "edit" });
@@ -59,5 +68,11 @@ export function monitoringTurns(session: MonitoringSession): MonitoringTurn[] {
     appendFollowups(proposal.id, false);
   }
   while (cursor < records.length) appendDecision(records[cursor++]);
+  if (session.pending_analysis) {
+    const { id } = session.pending_analysis;
+    turns.push({ kind: "analysis", id: `analysis-${id}`, proposal: session.pending_analysis });
+    appendFollowups(id, true);
+    appendFollowups(id, false);
+  }
   return turns;
 }
