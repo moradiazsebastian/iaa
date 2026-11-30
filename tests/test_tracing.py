@@ -170,14 +170,65 @@ def test_reassign_cap_is_recorded(settings):
     assert cap[0]["attributes"]["skipped"] == cap[0]["attributes"]["candidates"] - 2
 
 
-def test_invalid_llm_response_fails_the_span(settings):
+def test_invalid_llm_responses_degrade_instead_of_failing(settings):
     sink = MemorySink()
     bad = fake_llm(settings, parsing_error="JSON inválido")
+    result = runner.run_analysis(
+        settings.model_copy(update={"llm_cache": False}),
+        theme="debate",  # sin LLM se busca solo con la temática: tiene que traer mensajes
+        n_topics=3,
+        depth=1,
+        llm=bad,
+        trace_sink=sink,
+    )
+
+    # Cada llamada inválida queda en error en la traza...
+    failed = {s["name"] for s in sink.spans if s["status"] == "error"}
+    assert {"llm.plan_keywords", "llm.label_topics"} <= failed
+    assert "run" not in failed and "plan_queries" not in failed
+    # ...y la corrida sigue sin LLM: keywords de la temática y nombres por términos TF-IDF
+    steps = {s["attributes"].get("step") for s in sink.spans if s["name"] == "degraded"}
+    assert {"plan_keywords", "label_topics"} <= steps
+    assert result.stats["status"] == "degraded"
+    assert result.keywords == ["debate"] and result.topics
+
+
+def test_provider_rejections_are_retried(settings):
+    from foco_social import llm as llm_module
+
+    class Rejected(Exception):
+        """Como el error de Groq: el código viene en el cuerpo de la respuesta."""
+
+        def __init__(self, message):
+            super().__init__(message)
+            self.body = {"error": {"code": "json_validate_failed", "failed_generation": ""}}
+
+    class Flaky:
+        def __init__(self, failures):
+            self.failures = failures
+            self.calls = 0
+
+        def invoke(self, messages):
+            self.calls += 1
+            if self.calls <= self.failures:
+                raise Rejected("Failed to validate JSON")
+            return "ok"
+
+    flaky = Flaky(failures=llm_module.INVALID_RESPONSE_ATTEMPTS - 1)
+    assert LLM._invoke(flaky, []) == "ok" and flaky.calls == llm_module.INVALID_RESPONSE_ATTEMPTS
+
+    always = Flaky(failures=99)
     with pytest.raises(ValueError, match="Respuesta del LLM inválida"):
-        run(settings.model_copy(update={"llm_cache": False}), sink, llm=bad)
-    failed = [s for s in sink.spans if s["status"] == "error"]
-    assert {s["name"] for s in failed} >= {"llm.plan_keywords", "plan_queries", "run"}
-    assert summarize_trace(sink.spans)["status"] == "failed"
+        LLM._invoke(always, [])
+    assert always.calls == llm_module.INVALID_RESPONSE_ATTEMPTS
+
+    # Otros errores (red, clave inválida) no se reintentan acá: se propagan tal cual
+    class Other:
+        def invoke(self, messages):
+            raise RuntimeError("401")
+
+    with pytest.raises(RuntimeError):
+        LLM._invoke(Other(), [])
 
 
 def test_no_results_leaves_a_failed_trace(settings):

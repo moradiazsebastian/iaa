@@ -173,6 +173,7 @@ class Tracer:
         self._current = _current_span
         self._lock = threading.Lock()
         self._unpriced: set[str] = set()
+        self.degraded = False  # algún paso usó su alternativa sin LLM (evento `degraded`)
 
     @property
     def enabled(self) -> bool:
@@ -214,6 +215,8 @@ class Tracer:
 
     def event(self, name: str, **data: Any) -> None:
         """Registra algo que pasó en un instante (p. ej. se alcanzó un tope)."""
+        if name == "degraded":
+            self.degraded = True
         parent = self._current.get()
         now = _now()
         span = Span(

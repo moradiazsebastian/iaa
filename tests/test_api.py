@@ -111,3 +111,5 @@ def test_groq_needs_its_key_and_uses_the_openai_client(settings):
     model = LLM(groq.model_copy(update={"groq_api_key": "gsk-test"}))._model
     assert type(model).__name__ == "ChatOpenAI"
     assert str(model.openai_api_base) == GROQ_BASE_URL
+    # Margen para razonamiento + JSON, y esfuerzo bajo (LLM_EFFORT por defecto)
+    assert model.max_tokens == 4096 and model.reasoning_effort == "low"

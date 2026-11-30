@@ -58,6 +58,15 @@ def plan_keywords(
     except BudgetExceeded:
         get_tracer().event("degraded", step="plan_keywords", fallback="solo la temática")
         return theme_only
+    except ValueError as e:  # respuesta inválida aun después de reintentar
+        log.warning("No se pudieron proponer keywords: %s", e)
+        get_tracer().event(
+            "degraded",
+            step="plan_keywords",
+            fallback="solo la temática",
+            reason="respuesta inválida",
+        )
+        return theme_only
     keywords = list(dict.fromkeys(seeds + initial))
     plan = KeywordPlan(source="llm", proposed=keywords, final=keywords)
     if source is None or not grounded:
@@ -342,6 +351,15 @@ class Nodes:
         except BudgetExceeded:
             get_tracer().event("degraded", step="label_topics", fallback="términos TF-IDF")
             return fallback
+        except ValueError as e:  # respuesta inválida aun después de reintentar
+            log.warning("No se pudieron nombrar los tópicos: %s", e)
+            get_tracer().event(
+                "degraded",
+                step="label_topics",
+                fallback="términos TF-IDF",
+                reason="respuesta inválida",
+            )
+            return fallback
         names = dict(fallback)
         names.update(
             {t.cluster_id: (t.name, t.description) for t in result.topics if t.cluster_id in names}
@@ -398,6 +416,16 @@ class Nodes:
                     skipped=len(ambiguous) - start,
                 )
                 break
+            except ValueError as e:  # respuesta inválida: ese lote queda como lo agrupó el método
+                log.warning("Reasignación omitida en un lote: %s", e)
+                tracer.event(
+                    "degraded",
+                    step="reassign",
+                    fallback="se conserva la asignación del clustering",
+                    reason="respuesta inválida",
+                    skipped=len(batch),
+                )
+                continue
             for a in result.assignments:
                 if 0 <= a.tweet_index < len(batch) and a.cluster_id in names:
                     i = batch[a.tweet_index]

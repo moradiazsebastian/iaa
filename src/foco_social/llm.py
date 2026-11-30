@@ -22,6 +22,21 @@ T = TypeVar("T", bound=BaseModel)
 CACHE_MARK = "_foco_cache_v2"  # entradas de caché que guardan también el uso de tokens
 OLLAMA_NUM_PREDICT = 2048  # tope de tokens de salida con Ollama (sobra para cualquier tarea)
 GROQ_MAX_RETRIES = 6  # reintentos ante el límite de tokens por minuto de Groq
+GROQ_MAX_TOKENS = 4096  # tope de salida (razonamiento + JSON); el plan gratuito da 8.000/min
+INVALID_RESPONSE_ATTEMPTS = 3  # intentos cuando el proveedor rechaza el JSON generado
+
+
+def _is_invalid_generation(error: Exception) -> bool:
+    """¿La respuesta del modelo no sirvió? Groq la rechaza por no cumplir el esquema
+    (`json_validate_failed`), o el modelo agotó los tokens antes de cerrar el JSON."""
+    if type(error).__name__ == "LengthFinishReasonError":
+        return True
+    body = getattr(error, "body", None)
+    code = getattr(error, "code", None)
+    if isinstance(body, dict):
+        detail = body.get("error", body)
+        code = code or (detail.get("code") if isinstance(detail, dict) else None)
+    return code == "json_validate_failed"
 
 
 class LLM:
@@ -56,8 +71,15 @@ class LLM:
             # El plan gratuito limita los tokens por minuto (8.000 en gpt-oss-120b): ante un
             # 429, el cliente espera lo que indica Groq y reintenta, en vez de cortar la corrida
             kwargs.update(
-                base_url=GROQ_BASE_URL, api_key=s.groq_api_key, max_retries=GROQ_MAX_RETRIES
+                base_url=GROQ_BASE_URL,
+                api_key=s.groq_api_key,
+                max_retries=GROQ_MAX_RETRIES,
+                # gpt-oss razona antes de responder: con poco margen, el razonamiento se come
+                # los tokens y el JSON queda cortado. Esfuerzo bajo y más margen de salida.
+                max_tokens=GROQ_MAX_TOKENS,
             )
+            if s.llm_effort:
+                kwargs["reasoning_effort"] = s.llm_effort
         if s.llm_base_url:
             kwargs["base_url"] = s.llm_base_url
         return init_chat_model(s.llm_model, model_provider=provider, **kwargs)
@@ -105,7 +127,7 @@ class LLM:
             runnable = self._model.with_structured_output(
                 schema, method="json_schema", include_raw=True, **extra
             )
-            out = runnable.invoke([("system", system), ("human", user)])
+            out = self._invoke(runnable, [("system", system), ("human", user)])
             usage = getattr(out["raw"], "usage_metadata", None) or {}
             tokens = (usage.get("input_tokens", 0), usage.get("output_tokens", 0))
             tracer.record_usage(span, s.llm_provider, s.llm_model, *tokens)
@@ -120,6 +142,22 @@ class LLM:
                 entry = {CACHE_MARK: 1, "result": result.model_dump(mode="json"), "usage": tokens}
                 path.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
             return result
+
+    @staticmethod
+    def _invoke(runnable, messages):
+        """Llama al modelo. Si el proveedor rechaza la respuesta por no cumplir el esquema
+        (Groq: `json_validate_failed`, intermitente con gpt-oss-20b), reintenta; si sigue
+        fallando, lanza ValueError como cualquier respuesta inválida."""
+        for attempt in range(1, INVALID_RESPONSE_ATTEMPTS + 1):
+            try:
+                return runnable.invoke(messages)
+            except Exception as e:
+                if not _is_invalid_generation(e):
+                    raise
+                log.warning("Respuesta inválida del proveedor (intento %d): %s", attempt, e)
+                if attempt == INVALID_RESPONSE_ATTEMPTS:
+                    raise ValueError(f"Respuesta del LLM inválida: {e}") from e
+        raise AssertionError("inalcanzable")
 
     @staticmethod
     def _read_cache(schema: type[T], path) -> tuple[T, tuple[int, int]]:
