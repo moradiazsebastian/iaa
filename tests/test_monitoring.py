@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from threading import Event
 from uuid import uuid4
 
@@ -150,6 +151,53 @@ def test_approved_pilot_can_return_no_matches(client):
     assert state["result"]["assignments"] == []
 
 
+def test_live_search_requires_key_and_approval_and_never_redownloads(client, monkeypatch):
+    import httpx
+
+    monkeypatch.delenv("TWITTERAPI_IO_API_KEY", raising=False)
+    session = client.post("/api/sessions", json={"use_llm": False, "source": "twitterapi"}).json()
+    path = f"/api/sessions/{session['id']}/messages"
+    message = {"content": "Debate presidencial", "keywords": ["debate"]}
+    assert client.get("/api/options").json()["live_search_available"] is False
+    assert client.post(path, json=message).status_code == 409
+
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake-tweet-test")
+    requests = []
+
+    def download(_, url, *, params, timeout):
+        requests.append(params)
+        assert url == "https://api.twitterapi.io/twitter/tweet/advanced_search"
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json={"tweets": [], "has_next_page": False, "next_cursor": ""},
+        )
+
+    monkeypatch.setattr(httpx.Client, "get", download)
+    state = client.post(path, json=message).json()
+    assert state["status"] == "awaiting_approval" and requests == []
+    live = state["proposal"]["live_search"]
+    assert state["proposal"]["scope"]["max_tweets"] == 80
+    assert live["max_requests"] == 5
+    assert live["queries"][0]["query"].startswith('("debate") since_time:')
+    completed = decide(client, state, "approve").json()
+    assert completed["status"] == "completed"
+    assert completed["result"]["stats"]["status"] == "no_matches"
+    assert completed["result"]["live_coverage"]["partial"] is False
+    assert requests == [{"query": live["queries"][0]["query"], "queryType": "Latest"}]
+    assert decide(client, state, "approve").json() == completed
+    assert len(requests) == 1
+    next_path = f"/api/sessions/{session['id']}/next-search"
+    followup = client.post(next_path).json()
+    assert followup["status"] == "awaiting_approval"
+    assert followup["proposal"]["id"] != state["proposal"]["id"]
+    assert followup["previous_pilots"][0]["result"] == completed["result"]
+    assert client.post(next_path).status_code == 409
+    assert len(requests) == 1
+    assert decide(client, followup, "approve").json()["status"] == "completed"
+    assert len(requests) == 2
+
+
 def test_approval_rejects_changed_dataset_even_if_name_is_the_same(
     client, sample_csv, tmp_path, monkeypatch
 ):
@@ -159,6 +207,98 @@ def test_approval_rejects_changed_dataset_even_if_name_is_the_same(
     monkeypatch.setenv("DATA_PATH", str(replacement))
     assert decide(client, state, "approve").status_code == 409
     assert client.get(f"/api/sessions/{state['id']}").json() == state
+
+
+def test_live_search_preserves_paid_download_when_analysis_fails(client, monkeypatch):
+    import httpx
+
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake-tweet-test")
+    session = client.post("/api/sessions", json={"use_llm": False, "source": "twitterapi"}).json()
+    state = client.post(
+        f"/api/sessions/{session['id']}/messages",
+        json={"content": "Debate presidencial", "keywords": ["debate"]},
+    ).json()
+    since = state["proposal"]["scope"]["since"]
+
+    def download(_, url, **kwargs):
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json={
+                "tweets": [{"id": "1", "createdAt": since, "text": "Debate de presidenciables"}],
+                "has_next_page": False,
+            },
+        )
+
+    def fail_after_download(_, *, source, keywords, since, until, **kwargs):
+        assert [tweet.id for tweet in source.search(keywords, since=since, until=until)] == ["1"]
+        raise RuntimeError("Simulated clustering error")
+
+    monkeypatch.setattr(httpx.Client, "get", download)
+    monkeypatch.setattr(monitoring, "run_analysis", fail_after_download)
+    failed = decide(client, state, "approve").json()
+    assert failed["status"] == "failed"
+    assert failed["result"]["stats"]["status"] == "analysis_error"
+    assert failed["result"]["live_coverage"]["estimated_cost_usd"] == pytest.approx(0.00015)
+    assert failed["review"]["next_scope"] is None
+
+
+def test_live_search_proposes_broader_terms_and_counts_only_additional_tweets(client, monkeypatch):
+    import httpx
+
+    from foco_social.sources import twitterapi
+
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake-tweet-test")
+    monkeypatch.setattr(twitterapi._pacer, "wait", lambda deadline, interval: True)
+    state = client.post("/api/sessions", json={"source": "twitterapi", "use_llm": False}).json()
+    path = f"/api/sessions/{state['id']}"
+    state = client.post(
+        f"{path}/messages",
+        json={"content": "Programa de Rebord", "keywords": ["Rebord América"]},
+    ).json()
+    scope = {
+        **state["proposal"]["scope"],
+        "live_clauses": [{"mode": "all", "terms": ["Rebord", "América"]}],
+        "broadening_terms": ["Rebord"],
+    }
+    first = decide(client, state, "edit", scope=scope).json()
+    queries = []
+
+    def download(_, url, *, params, timeout):
+        queries.append(params["query"])
+        ids = ["1"] if len(queries) == 1 else ["1", "2", "3"]
+        tweets = [
+            {
+                "id": tweet_id,
+                "createdAt": scope["since"],
+                "text": "Rebord América volvió al aire" if tweet_id != "3" else "Rebord en América",
+            }
+            for tweet_id in ids
+        ]
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json={"tweets": tweets, "has_next_page": False},
+        )
+
+    monkeypatch.setattr(httpx.Client, "get", download)
+    initial = decide(client, first, "approve").json()
+    assert initial["status"] == "completed" and len(queries) == 1
+    assert initial["review"]["next_scope"]["live_clauses"] == [{"mode": "all", "terms": ["Rebord"]}]
+    followup = client.post(f"{path}/next-search").json()
+    assert followup["status"] == "awaiting_approval" and len(queries) == 1
+    second_scope = followup["proposal"]["scope"]
+    assert [second_scope[key] for key in ("since", "until")] == [
+        scope[key] for key in ("since", "until")
+    ]
+    completed = decide(client, followup, "approve").json()
+    assert completed["status"] == "completed"
+    assert queries[0].startswith("((Rebord América)) since_time:")
+    assert queries[1].startswith("(Rebord) since_time:")
+    assert queries[0].split(" since_time:")[1] == queries[1].split(" since_time:")[1]
+    coverage = completed["result"]["live_coverage"]["queries"][0]
+    assert (coverage["unique"], coverage["relevant"]) == (3, 2)
+    assert (coverage["additional_unique"], coverage["additional_relevant"]) == (2, 1)
 
 
 def test_orchestrator_plans_from_message_without_search(client, monkeypatch):
@@ -193,6 +333,111 @@ def test_orchestrator_plans_from_message_without_search(client, monkeypatch):
     assert result["proposal"]["scope"]["keywords"] == ["debate"]
     assert result["proposal"]["models"]["label_topics"].startswith("openai:")
     assert result["proposal"]["max_llm_calls"] > 0
+
+
+@pytest.mark.parametrize(
+    ("content", "search_kind", "since", "until", "hours", "expected"),
+    [
+        (
+            "¿Qué pasó en el programa del domingo?",
+            "event",
+            "2026-11-29T03:00:00Z",
+            "2026-11-30T03:00:00Z",
+            None,
+            ("2026-11-29T03:00:00Z", "2026-11-30T03:00:00Z"),
+        ),
+        (
+            "Quiero ver las reacciones al anuncio que acaba de salir",
+            "event",
+            None,
+            None,
+            4,
+            ("2026-11-30T02:08:00Z", "2026-11-30T06:08:00Z"),
+        ),
+        (
+            "Qué pasó con la interrupción reciente",
+            "event",
+            None,
+            None,
+            None,
+            ("2026-11-30T00:08:00Z", "2026-11-30T06:08:00Z"),
+        ),
+        (
+            "Seguí la conversación electoral",
+            "ongoing",
+            None,
+            None,
+            None,
+            ("2026-11-23T06:08:00Z", "2026-11-30T06:08:00Z"),
+        ),
+        (
+            "Buscá las primeras tres horas del anuncio",
+            "event",
+            "2026-11-29T21:00:00Z",
+            None,
+            3,
+            ("2026-11-29T21:00:00Z", "2026-11-30T00:00:00Z"),
+        ),
+        (
+            "Buscá solo el próximo domingo",
+            "event",
+            "2026-12-06T03:00:00Z",
+            "2026-12-07T03:00:00Z",
+            None,
+            None,
+        ),
+    ],
+)
+def test_live_orchestrator_uses_the_proposed_period_before_approval(
+    client, monkeypatch, content, search_kind, since, until, hours, expected
+):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 30, 6, 8, tzinfo=timezone.utc).astimezone(tz)
+
+    class Planner:
+        def __init__(self, settings):
+            pass
+
+        def structured(self, schema, system, user, *, task):
+            assert task == "orchestrate" and user == content
+            assert "2026-11-30T03:08:00-03:00 (America/Argentina/Buenos_Aires)" in system
+            return schema(
+                theme="Programa y reacciones",
+                keywords=["debate"],
+                since=since,
+                until=until,
+                search_kind=search_kind,
+                window_hours=hours,
+                reason="Buscar reacciones.",
+                period_reason="Ventana ajustada a la situación.",
+            )
+
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake-tweet-test")
+    monkeypatch.setattr(monitoring, "datetime", Clock)
+    monkeypatch.setattr(monitoring, "LLM", Planner)
+    monkeypatch.setattr(
+        monitoring, "run_analysis", lambda *a, **k: pytest.fail("Buscó sin aprobación")
+    )
+    state = client.post("/api/sessions", json={"source": "twitterapi"}).json()
+    result = client.post(
+        f"/api/sessions/{state['id']}/messages",
+        json={"content": content, "time_zone": "America/Argentina/Buenos_Aires"},
+    ).json()
+    if expected is None:
+        assert result["status"] == "failed" and "horas transcurridas" in result["error"]
+        return
+    assert result["status"] == "awaiting_approval"
+    proposal = result["proposal"]
+    assert (proposal["scope"]["since"], proposal["scope"]["until"]) == expected
+    assert "Ventana ajustada a la situación." in proposal["reason"]
+    assert (
+        proposal["live_search"]["queries"][0]["since"],
+        proposal["live_search"]["queries"][0]["until"],
+    ) == expected
 
 
 @pytest.mark.parametrize(

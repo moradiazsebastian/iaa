@@ -2,6 +2,46 @@ import { requestJson } from "@/lib/api";
 import type { Topic, TweetAssignment } from "@/lib/types";
 
 export type Classifier = "local" | "structured" | "decisions";
+export type TweetSource = "dataset" | "twitterapi";
+export type LiveSearchClause = { mode: "all" | "phrase"; terms: string[] };
+
+interface LiveQuery {
+  query: string;
+  since: string;
+  until: string;
+}
+
+interface LiveSearchPlan {
+  queries: LiveQuery[];
+  max_requests: number;
+  max_cost_usd: number;
+  sampled_windows: boolean;
+  max_duration_seconds?: number;
+}
+
+export interface LiveCoverage {
+  queries: {
+    query: LiveQuery;
+    status: "pending" | "finished" | "no_progress" | "provider_error";
+    requests: number;
+    received: number;
+    unique?: number | null;
+    relevant?: number | null;
+    additional_unique?: number | null;
+    additional_relevant?: number | null;
+  }[];
+  requests: number;
+  received: number;
+  duplicates: number;
+  invalid: number;
+  unique: number;
+  estimated_cost_usd: number;
+  partial: boolean;
+  reason: "complete" | "tweet_limit" | "request_limit" | "time_limit" | "provider_error" | "no_progress";
+  provider_error: string | null;
+  rate_limit_hits?: number;
+  retry_after_seconds?: number | null;
+}
 
 export interface PilotScope {
   theme: string;
@@ -9,6 +49,9 @@ export interface PilotScope {
   since: string | null;
   until: string | null;
   max_tweets: number;
+  source?: TweetSource;
+  live_clauses?: LiveSearchClause[] | null;
+  broadening_terms?: string[] | null;
   classification?: Classifier;
   sentiment_target?: string | null;
 }
@@ -26,6 +69,7 @@ export interface PilotProposal {
   max_cost_usd: number | null;
   max_llm_calls: number;
   classification_options?: Classifier[];
+  live_search?: LiveSearchPlan | null;
 }
 
 export interface TweetReview {
@@ -53,11 +97,12 @@ export interface PilotResult {
   assignments: TweetAssignment[];
   stats: {
     n_tweets: number;
-    status: "succeeded" | "degraded" | "no_matches" | "no_relevant";
+    status: "succeeded" | "degraded" | "no_matches" | "no_relevant" | "incomplete_search" | "source_error" | "analysis_error";
     seconds?: number;
   };
   tweet_reviews?: TweetReview[];
   coverage?: Coverage | null;
+  live_coverage?: LiveCoverage | null;
   trace: {
     llm_calls?: number;
     cost_complete?: boolean;
@@ -68,27 +113,30 @@ export interface PilotResult {
 export interface MonitoringSession {
   id: string;
   use_llm: boolean;
+  source?: TweetSource;
   status: "draft" | "planning" | "awaiting_approval" | "running" | "completed" | "rejected" | "failed";
   messages: { content: string; keywords: string[] | null }[];
   proposal: PilotProposal | null;
   decisions: { decision: Decision; resolved_at: string }[];
   result: PilotResult | null;
   error: string | null;
+  review?: { reason: string; next_scope: PilotScope | null } | null;
+  previous_pilots?: { proposal: PilotProposal; result: PilotResult }[];
 }
 
 export const sessionPath = (id: string) => `/api/sessions/${encodeURIComponent(id)}`;
 
-export function createSession(useLlm: boolean) {
+export function createSession(useLlm: boolean, source: TweetSource = "dataset") {
   return requestJson<MonitoringSession>("/api/sessions", {
     method: "POST",
-    body: JSON.stringify({ use_llm: useLlm }),
+    body: JSON.stringify({ use_llm: useLlm, source }),
   });
 }
 
 export function sendSituation(id: string, content: string, keywords: string[] | null) {
   return requestJson<MonitoringSession>(`${sessionPath(id)}/messages`, {
     method: "POST",
-    body: JSON.stringify({ content, keywords }),
+    body: JSON.stringify({ content, keywords, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
   });
 }
 
@@ -97,4 +145,8 @@ export function resolveProposal(id: string, decision: Decision) {
     method: "POST",
     body: JSON.stringify(decision),
   });
+}
+
+export function proposeNextSearch(id: string) {
+  return requestJson<MonitoringSession>(`${sessionPath(id)}/next-search`, { method: "POST" });
 }
