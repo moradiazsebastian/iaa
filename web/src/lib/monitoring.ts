@@ -60,6 +60,11 @@ export type Decision =
   | { proposal_id: string; action: "approve" | "reject" }
   | { proposal_id: string; action: "edit"; scope: PilotScope };
 
+export interface RecordedDecision {
+  decision: Decision;
+  resolved_at: string;
+}
+
 export interface PilotProposal {
   id: string;
   scope: PilotScope;
@@ -117,7 +122,7 @@ export interface MonitoringSession {
   status: "draft" | "planning" | "awaiting_approval" | "running" | "completed" | "rejected" | "failed";
   messages: { content: string; keywords: string[] | null }[];
   proposal: PilotProposal | null;
-  decisions: { decision: Decision; resolved_at: string }[];
+  decisions: RecordedDecision[];
   result: PilotResult | null;
   error: string | null;
   review?: { reason: string; next_scope: PilotScope | null } | null;
