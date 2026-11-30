@@ -13,6 +13,7 @@ import { FocoMark } from "@/components/app-shell";
 import { AssignmentTable } from "@/components/assignment-table";
 import { MonitoringProposal } from "@/components/monitoring-proposal";
 import { TopicTree } from "@/components/topic-tree";
+import { TraceTimeline } from "@/components/trace-view";
 import { ApiError, fetchAnalysisOptions, historyErrorMessage, requestJson } from "@/lib/api";
 import { formatNumber, formatSeconds, formatUsd } from "@/lib/format";
 import {
@@ -104,7 +105,7 @@ function NewMonitoringSession() {
         <header className="monitor-heading chat-intro">
           <FocoMark />
           <h1>¿Qué conversación querés entender?</h1>
-          <p>Contame qué pasó o qué tema te interesa. Te voy a mostrar el plan para que lo revises antes de buscar.</p>
+          <p>Contame qué pasó o qué tema querés analizar en X (Twitter). Te voy a mostrar el plan para que lo revises antes de buscar.</p>
         </header>
         {busy && submitted && <UserTurn>{submitted}</UserTurn>}
         {options?.history_available === false && <Alert message="El servidor necesita una base de datos para guardar la sesión." />}
@@ -164,26 +165,26 @@ function SituationComposer({ busy = false, hint, readOnly = false }: ComposerPro
           <ArrowUp aria-hidden="true" />
         </ComposerPrimitive.Send>
       </div>
-      <p className="chat-compose-hint" id={hintId}>
+      <p className={hint == null ? "chat-compose-hint chat-keyboard-hint" : "chat-compose-hint"} id={hintId}>
         {hint ?? <><kbd>Enter</kbd> para enviar <span aria-hidden="true">·</span> <kbd>Ctrl</kbd>+<kbd>Enter</kbd> para nueva línea</>}
       </p>
     </ComposerPrimitive.Root>
   );
 }
 
-const stateLabels: Record<MonitoringSession["status"], string> = {
+const stateLabels: Record<MonitoringSession["status"], string | null> = {
   draft: "Por iniciar",
   planning: "Preparando el plan…",
   awaiting_approval: "Esperando aprobación",
-  running: "Ejecutando el piloto…",
-  completed: "Piloto completado",
+  running: "Ejecutando la búsqueda…",
+  completed: null,
   rejected: "Plan rechazado",
   failed: "Sesión interrumpida",
 };
 
 const composerHints: Record<Exclude<MonitoringSession["status"], "draft">, string> = {
   planning: "Preparando el plan…",
-  awaiting_approval: "Podés pedir un cambio, usar el widget o escribir «Aprobá este plan».",
+  awaiting_approval: "Podés aprobar, rechazar o pedir cambios desde el chat.",
   running: "Ejecutando la búsqueda y el análisis…",
   completed: "Preguntá por el resultado o pedí ajustar la búsqueda.",
   rejected: "Podés pedir un plan revisado o empezar otra sesión.",
@@ -285,15 +286,14 @@ export function MonitoringWorkspace() {
       setPendingTurn(null);
     },
   });
+  const statusLabel = action === "saving" ? "Guardando…" : action === "replying" && status !== "running"
+    ? "Foco Social está respondiendo…" : status ? stateLabels[status] : loadError ? "Sesión no disponible" : "Cargando sesión…";
   return (
     <AssistantRuntimeProvider runtime={runtime}>
     <ThreadPrimitive.Root className="monitor-workspace chat-session">
       <header className="monitor-heading chat-session-heading">
         <h1>{session?.proposal?.scope.theme ?? "Conversación"}</h1>
-        <span className="monitor-status" role="status" aria-live="polite">
-          {action === "saving" ? "Guardando…" : action === "replying" && status !== "running"
-            ? "Foco Social está respondiendo…" : status ? stateLabels[status] : loadError ? "Sesión no disponible" : "Cargando sesión…"}
-        </span>
+        {statusLabel && <span className="monitor-status" role="status" aria-live="polite">{statusLabel}</span>}
       </header>
 
       {loadError && <Alert message={monitoringError(loadError)} />}
@@ -325,7 +325,7 @@ export function MonitoringWorkspace() {
               </FocoTurn></MessagePrimitive.Root>
             );
           }}</ThreadPrimitive.Messages>
-          {session.status === "rejected" && <p className="monitor-thread-note">El piloto no se ejecutó.</p>}
+          {session.status === "rejected" && <p className="monitor-thread-note">La búsqueda no se ejecutó.</p>}
           {session.error && <Alert message={session.error} />}
           {session.review && (
             <FocoTurn>
@@ -359,9 +359,26 @@ export function MonitoringWorkspace() {
   );
 }
 
+const executionLabels = {
+  run: "Búsqueda y análisis",
+  plan_queries: "Preparar consultas",
+  probe: "Comprobar términos",
+  retrieve: "Recuperar mensajes",
+  search: "Buscar mensajes",
+  review_tweets: "Revisar relevancia y sentimiento",
+  split_topic: "Detectar y refinar tópicos",
+  "fit.kmeans": "Agrupar mensajes",
+  degraded: "Completada con limitaciones",
+  no_matches: "Sin coincidencias",
+  no_relevant: "Sin mensajes relevantes",
+  incomplete_search: "Descarga incompleta",
+  source_error: "Error de descarga",
+  analysis_error: "Error de análisis",
+};
+
 function MonitoringResults({ result }: { result: PilotResult }) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
-  const [view, setView] = useState<"topics" | "tweets" | "coverage">("topics");
+  const [view, setView] = useState<"topics" | "tweets" | "coverage" | "execution">("topics");
   const tweetsButton = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const panelId = useId();
@@ -379,10 +396,11 @@ function MonitoringResults({ result }: { result: PilotResult }) {
     { id: "topics", label: "Tópicos" },
     { id: "tweets", label: "Tweets" },
     { id: "coverage", label: "Cobertura" },
+    { id: "execution", label: "Ejecución" },
   ] as const;
   return (
     <section className="monitor-results" aria-labelledby={titleId}>
-      <h2 id={titleId}>Resultados del piloto</h2>
+      <h2 id={titleId}>Resultados de la búsqueda</h2>
       <p className="monitor-result-summary">
         {formatNumber(stats.n_tweets)} mensajes · {formatNumber(topics.length)} tópicos
         {stats.seconds === undefined ? "" : ` · ${formatSeconds(stats.seconds)}`}
@@ -427,6 +445,9 @@ function MonitoringResults({ result }: { result: PilotResult }) {
             )}
           </>
         )}
+        {view === "execution" && (result.trace_spans?.length
+          ? <TraceTimeline summary={trace} spans={result.trace_spans} labels={executionLabels} />
+          : <p className="inline-empty">Esta búsqueda no tiene pasos de ejecución guardados.</p>)}
       </div>
     </section>
   );

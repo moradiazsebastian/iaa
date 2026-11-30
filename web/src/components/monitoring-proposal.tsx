@@ -93,7 +93,7 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
 
   return (
     <section className="monitor-proposal" aria-label="Propuesta de búsqueda">
-      <h3>Plan de búsqueda piloto</h3>
+      <h3>Plan de búsqueda</h3>
       {editing && pending ? (
         <form className="monitor-scope-form" onSubmit={save}>
           <div className="field-block">

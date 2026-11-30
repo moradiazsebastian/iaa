@@ -85,7 +85,9 @@ La selección se muestra antes de aprobar y puede cambiarse en **Editar plan**.
 
 También podés corregir el plan por escrito o preguntar por el resultado. Por ejemplo,
 «Buscá desde las 22» prepara una versión nueva que vuelve a quedar pendiente.
-«Aprobá este plan» aprueba la versión vigente usando la misma decisión que el botón.
+Una confirmación inequívoca como «Aprobado», «Ejecutá el plan» u «Ok, prosigamos» aprueba
+la versión vigente usando la misma decisión que el botón. Si el mensaje pide cambios,
+la versión revisada vuelve a quedar pendiente.
 La API guarda los mensajes con la sesión y descarta aprobaciones para versiones anteriores.
 
 Los dos modos con IA revisan hasta 80 mensajes por piloto, 20 por lote. El plan permite

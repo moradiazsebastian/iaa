@@ -1,5 +1,5 @@
 import { requestJson } from "@/lib/api";
-import type { Topic, TweetAssignment } from "@/lib/types";
+import type { Topic, TraceSpan, TraceSummary, TweetAssignment } from "@/lib/types";
 
 export type Classifier = "local" | "structured" | "decisions";
 export type TweetSource = "dataset" | "twitterapi";
@@ -123,11 +123,8 @@ export interface PilotResult {
   tweet_reviews?: TweetReview[];
   coverage?: Coverage | null;
   live_coverage?: LiveCoverage | null;
-  trace: {
-    llm_calls?: number;
-    cost_complete?: boolean;
-    cost_usd?: number;
-  };
+  trace: Omit<TraceSummary, "status" | "errors"> & { status: PilotResult["stats"]["status"] };
+  trace_spans?: TraceSpan[];
 }
 
 export interface MonitoringSession {

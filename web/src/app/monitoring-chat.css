@@ -1,7 +1,4 @@
 /* Foco Social chat */
-.chat-mobile-nav { display: none; }
-.chat-new-link { width: fit-content; min-height: 42px; margin-bottom: 12px; border: 1px solid #4b634d; color: #f5f7ef; }
-.chat-new-link svg { color: var(--lime); }
 .is-chat-shell .topbar { min-height: 56px; }
 .is-chat-shell .topbar .breadcrumbs strong { font-size: 13px; }
 .is-chat-shell .dashboard-content { --chat-top-space: clamp(24px, 4vw, 52px); padding-block: var(--chat-top-space) 0; }
@@ -49,6 +46,7 @@
 .chat-scroll-button { position: sticky; bottom: 3px; justify-self: end; margin-top: -36px; display: grid; width: 36px; height: 36px; place-items: center; border: 1px solid #d5ded0; border-radius: 50%; background: var(--paper); color: var(--ink); cursor: pointer; }
 .chat-scroll-button:disabled { visibility: hidden; }
 .chat-compose-hint { margin: 0; padding: 0 9px 2px; color: #4f633e; font-size: 12px; line-height: 1.45; }
+.chat-keyboard-hint { font-size: 11px; }
 .chat-compose-hint kbd { font: inherit; font-weight: 600; }
 .monitor-proposal { display: grid; gap: 12px; min-width: 0; padding: clamp(14px, 2.8vw, 22px); border: 1px solid #dce2d5; border-left: 4px solid #839f48; border-radius: 12px; background: var(--paper); }
 .monitor-proposal h3, .monitor-reason, .monitor-thread-note { margin: 0; }
@@ -73,6 +71,8 @@
 .chat-result-views button[aria-pressed="true"] { border-color: #719239; color: var(--ink); font-weight: 650; }
 .chat-result-panel { min-width: 0; padding-top: 12px; }
 .chat-result-panel .inline-empty { padding: 12px 0; color: var(--muted); font-size: 13px; line-height: 1.5; text-align: start; }
+.chat-result-panel .trace-row { --trace-indent-limit: 24px; grid-template-columns: minmax(0, 2fr) minmax(30px, 1fr) auto; gap: 6px; min-width: 0; }
+.chat-result-panel .trace-name { white-space: normal; overflow-wrap: anywhere; font-family: inherit; font-size: 12px; }
 .monitor-result-summary { margin: 8px 0 16px; }
 .monitor-review { margin: 14px 0 20px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
 .monitor-review h3 { margin: 0; font-weight: 600; }
@@ -86,14 +86,6 @@
 }
 
 @media (max-width: 680px) {
-  .is-chat-shell .chat-desktop-nav { display: none; }
-  .is-chat-shell .side-rail { justify-content: space-between; }
-  .chat-mobile-nav { display: block; position: relative; }
-  .chat-mobile-nav summary { display: grid; min-width: 44px; min-height: 44px; place-items: center; list-style: none; cursor: pointer; }
-  .chat-mobile-nav summary::-webkit-details-marker { display: none; }
-  .chat-mobile-nav nav { position: absolute; top: 100%; right: 0; z-index: 3; min-width: 174px; padding: 8px; border: 1px solid #4b634d; border-radius: 12px; background: var(--rail); }
-  .chat-mobile-nav .nav-link { min-height: 44px; font-size: 14px; }
-  .chat-mobile-nav .chat-new-link { width: auto; margin-bottom: 3px; }
   .chat-session-heading { flex-wrap: wrap; gap: 8px; }
 }
 

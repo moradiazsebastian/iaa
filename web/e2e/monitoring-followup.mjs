@@ -47,11 +47,11 @@ export default async function checkMonitoringFollowup(page, approval = "text") {
     await input.fill("Aprobá este plan.");
     await input.press("Enter");
   }
-  await page.getByRole("heading", { name: "Resultados del piloto" }).waitFor();
+  await page.getByRole("heading", { name: "Resultados de la búsqueda" }).waitFor();
   await page.reload();
   await page.getByText("Aprobaste el plan", { exact: true }).waitFor();
   await page.getByText("Buscá desde las 22.", { exact: true }).waitFor();
-  await page.getByRole("heading", { name: "Resultados del piloto" }).waitFor();
+  await page.getByRole("heading", { name: "Resultados de la búsqueda" }).waitFor();
   if (sent.length !== 2) throw new Error("Se esperaban dos turnos.");
   return { requests: sent.length, approved: state.proposal.id, approval };
 }

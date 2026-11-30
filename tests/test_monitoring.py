@@ -71,6 +71,24 @@ def test_rejection_and_unapproved_plan_never_search(client, monkeypatch):
     assert calls == []
 
 
+@pytest.mark.parametrize(
+    "keywords, status", [(["debate", "voto"], "succeeded"), (["inexistente1234"], "no_matches")]
+)
+def test_results_preserve_execution_steps_after_reload(client, keywords, status):
+    state = pilot(client, keywords=keywords)
+    completed = decide(client, state, "approve").json()
+    result = completed["result"]
+    assert result["trace"]["status"] == status
+    spans = result["trace_spans"]
+    assert result["trace"]["spans"] == len(spans)
+    assert {"run", "retrieve", "search"} <= {span["name"] for span in spans}
+    if status == "succeeded":
+        assert {"review_tweets", "fit.kmeans"} <= {span["name"] for span in spans}
+    assert all(span["run_id"] == state["proposal"]["id"] for span in spans)
+    assert all(not span["input"] and not span["output"] and not span["error"] for span in spans)
+    assert client.get(f"/api/sessions/{state['id']}").json()["result"]["trace_spans"] == spans
+
+
 def test_concurrent_approval_does_not_execute_the_same_proposal_twice(client, monkeypatch):
     state = pilot(client)
     entered, release = Event(), Event()
@@ -332,6 +350,68 @@ def test_conversation_accepts_aprobar_el_plan_as_explicit_approval(client, monke
     assert completed["status"] == "completed"
     assert completed["decisions"][-1]["decision"]["proposal_id"] == proposal_id
     assert completed["decisions"][-1]["decision"]["action"] == "approve"
+
+
+@pytest.mark.parametrize(
+    ("message", "action", "confirmation", "max_tweets", "expected"),
+    [
+        ("aprobado", "approve", "unconditional", None, "completed"),
+        ("ejecuta el plan", "approve", "unconditional", None, "completed"),
+        ("ok, prosigamos", "approve", "unconditional", None, "completed"),
+        ("¿Aprobar el plan?", "reply", None, None, "awaiting_approval"),
+        ("sí", "approve", "ambiguous", None, "awaiting_approval"),
+        ("ejecutalo solo si es gratis", "approve", "conditional", None, "awaiting_approval"),
+        ("aprobado, pero con 60 mensajes", "approve", "unconditional", 60, "awaiting_approval"),
+    ],
+)
+def test_conversation_executes_only_unconditional_semantic_authorization(
+    client, monkeypatch, message, action, confirmation, max_tweets, expected
+):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+    state = client.post("/api/sessions", json={}).json()
+    path = f"/api/sessions/{state['id']}"
+    state = client.post(
+        f"{path}/messages", json={"content": "Debate presidencial", "keywords": ["debate"]}
+    ).json()
+    proposal_id = state["proposal"]["id"]
+
+    def interpret(_, session, proposal, request):
+        assert request.content == message
+        return monitoring.FollowupIntent(
+            action=action,
+            confirmation=confirmation,
+            reply="Revisemos el alcance.",
+            since=None,
+            until=None,
+            keywords=None,
+            live_clauses=None,
+            max_tweets=max_tweets,
+        )
+
+    executed = []
+
+    def execute(_, session, proposal):
+        executed.append(proposal.id)
+        return monitoring.PilotResult(
+            topics=[], assignments=[], stats={"status": "succeeded"}, trace={}
+        )
+
+    monkeypatch.setattr(monitoring.MonitoringService, "_followup_intent", interpret)
+    monkeypatch.setattr(monitoring.MonitoringService, "_execute", execute)
+    request = {"id": str(uuid4()), "proposal_id": proposal_id, "content": message}
+    response = client.post(f"{path}/turns", json=request)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["status"] == expected
+    assert executed == ([proposal_id] if expected == "completed" else [])
+    if max_tweets is not None:
+        assert result["proposal"]["id"] != proposal_id
+        assert result["proposal"]["scope"]["max_tweets"] == max_tweets
+    else:
+        assert result["proposal"]["id"] == proposal_id
+    assert client.post(f"{path}/turns", json=request).json() == result
+    assert len(executed) == int(expected == "completed")
 
 
 def test_conversation_updates_download_budget_and_accepts_revised_plan(client, monkeypatch):

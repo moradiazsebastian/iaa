@@ -60,24 +60,14 @@ a { color: inherit; text-decoration: none; }
 .nav-link svg { width: 15px; height: 15px; }
 .nav-link:hover { background: #20352b; color: #fff; }
 .nav-link.is-active { background: #283d31; color: #f5f7ef; }
-.nav-mark { width: 7px; height: 7px; border-radius: 2px; background: var(--lime); }
+.new-session-link { border: 1px solid #4b634d; color: #f5f7ef; }
+.new-session-link svg { color: var(--lime); }
+.mobile-nav { display: none; }
 .rail-bottom { margin-top: auto; }
-.dataset-card { display: flex; gap: 10px; margin: 0 3px 19px; padding: 14px 11px; border: 1px solid #304139; border-radius: 12px; background: #1b2d24; }
-.dataset-indicator { width: 8px; height: 8px; flex: 0 0 auto; margin-top: 3px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 0 4px #d5ef6a1f; }
-.dataset-card strong, .dataset-card small { display: block; }
-.dataset-card strong { margin-top: 6px; color: #f2f4ee; font-size: 11px; font-weight: 600; overflow-wrap: anywhere; }
-.dataset-card small { margin-top: 5px; color: #97a59c; font-size: 10px; line-height: 1.4; }
 .dashboard { min-width: 0; }
 .topbar { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 clamp(22px, 4vw, 56px); border-bottom: 1px solid #e6e9e1; background: #f8f9f5cc; }
 .breadcrumbs { display: flex; align-items: center; gap: 10px; color: #89938c; font-size: 11px; }
 .breadcrumbs strong { color: #34443a; font-weight: 600; }
-.topbar-actions { display: flex; align-items: center; gap: 8px; }
-.connection-status { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid #e2e6de; border-radius: 999px; background: #fff; color: #657168; font-size: 10px; }
-.connection-status.is-connected { color: #3f6842; border-color: #d7e5ce; background: #f3f8ef; }
-.connection-status.is-disconnected { color: #8b4c3b; border-color: #ead9d2; background: #fbf3f0; }
-.connection-dot { width: 6px; height: 6px; border-radius: 50%; background: #a5aea8; }
-.is-connected .connection-dot { background: #5e9661; }
-.is-disconnected .connection-dot { background: var(--rust); }
 .icon-button { display: inline-grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 9px; background: #fff; color: #526159; cursor: pointer; }
 .icon-button svg { width: 14px; height: 14px; }
 .icon-button:hover { border-color: #c7d1c7; background: #f8faf6; }
@@ -328,7 +318,7 @@ a { color: inherit; text-decoration: none; }
   .side-rail { position: relative; display: flex; width: 100%; height: auto; min-height: 0; flex-direction: row; align-items: center; gap: 20px; padding: 12px 22px; }
   .brand { padding: 0; }
   .rail-bottom { display: none; }
-  .side-nav { flex-direction: row; gap: 5px; margin-left: auto; }
+  .side-nav { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 5px; margin-left: auto; }
   .nav-link { min-height: 36px; padding: 0 10px; font-size: 10px; }
   .nav-link svg { width: 13px; height: 13px; }
   .dashboard-content { padding-top: 30px; }
@@ -336,16 +326,17 @@ a { color: inherit; text-decoration: none; }
 }
 
 @media (max-width: 680px) {
-  .side-rail { gap: 12px; padding: 10px 14px; }
+  .side-rail { justify-content: space-between; gap: 12px; padding: 10px 14px; }
   .brand-mark { width: 25px; height: 25px; }
   .brand strong { font-size: 18px; }
-  .side-nav { gap: 2px; }
-  .nav-link { gap: 6px; min-height: 32px; padding: 0 7px; font-size: 9px; }
-  .nav-link svg { display: none; }
-  .nav-mark { width: 6px; height: 6px; }
+  .side-nav { display: none; }
+  .mobile-nav { display: block; position: relative; }
+  .mobile-nav summary { display: grid; min-width: 44px; min-height: 44px; place-items: center; list-style: none; cursor: pointer; }
+  .mobile-nav summary::-webkit-details-marker { display: none; }
+  .mobile-nav nav { position: absolute; top: 100%; right: 0; z-index: 3; width: max-content; min-width: 174px; padding: 8px; border: 1px solid #4b634d; border-radius: 12px; background: var(--rail); }
+  .mobile-nav .nav-link { min-height: 44px; font-size: 14px; }
   .topbar { min-height: 52px; padding: 0 15px; }
   .breadcrumbs { gap: 7px; font-size: 9px; }
-  .connection-status { padding: 6px 8px; font-size: 9px; }
   .dashboard-content { padding: 25px 14px 22px; }
   .hero-copy { margin-bottom: 20px; }
   .hero-copy h1 { font-size: 38px; letter-spacing: -2px; }
