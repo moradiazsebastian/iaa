@@ -1,12 +1,16 @@
 import { requestJson } from "@/lib/api";
 import type { Topic, TweetAssignment } from "@/lib/types";
 
+export type Classifier = "local" | "structured" | "decisions";
+
 export interface PilotScope {
   theme: string;
   keywords: string[];
   since: string | null;
   until: string | null;
   max_tweets: number;
+  classification?: Classifier;
+  sentiment_target?: string | null;
 }
 
 export type Decision =
@@ -21,6 +25,27 @@ export interface PilotProposal {
   models: Record<string, string>;
   max_cost_usd: number | null;
   max_llm_calls: number;
+  classification_options?: Classifier[];
+}
+
+export interface TweetReview {
+  id: string;
+  text: string;
+  mentions: string[];
+  hashtags: string[];
+  relevance: "relevant" | "irrelevant" | "uncertain";
+  relevance_source: "rule" | "model";
+  sentiment: "positive" | "negative" | "neutral" | "uncertain" | null;
+}
+
+export interface Coverage {
+  retrieved: number;
+  duplicates: number;
+  included: number;
+  relevance: Record<TweetReview["relevance"], number>;
+  retrieved_by_keyword: Record<string, number>;
+  included_by_keyword: Record<string, number>;
+  classified_by_model: number;
 }
 
 export interface PilotResult {
@@ -28,9 +53,11 @@ export interface PilotResult {
   assignments: TweetAssignment[];
   stats: {
     n_tweets: number;
-    status: "succeeded" | "degraded" | "no_matches";
+    status: "succeeded" | "degraded" | "no_matches" | "no_relevant";
     seconds?: number;
   };
+  tweet_reviews?: TweetReview[];
+  coverage?: Coverage | null;
   trace: {
     llm_calls?: number;
     cost_complete?: boolean;

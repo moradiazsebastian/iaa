@@ -530,6 +530,11 @@ a { color: inherit; text-decoration: none; }
 .monitor-results { margin-top: 20px; }
 .monitor-results .assignment-browser { margin-top: 20px; }
 .monitor-result-summary { margin: 8px 0 16px; }
+.monitor-review { margin: 14px 0 20px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; }
+.monitor-review h3 { margin: 0; font-weight: 600; }
+.monitor-review details + details { margin-top: 8px; }
+.monitor-review summary { cursor: pointer; color: #4f633e; font-weight: 600; }
+.monitor-review .table-scroll { margin-top: 8px; }
 .monitor-results .monitor-thread-note { margin: 12px 0; }
 .history-description { margin: 6px 0 0; color: var(--muted); line-height: 1.45; }
 

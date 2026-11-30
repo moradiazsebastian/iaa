@@ -193,3 +193,49 @@ def test_orchestrator_plans_from_message_without_search(client, monkeypatch):
     assert result["proposal"]["scope"]["keywords"] == ["debate"]
     assert result["proposal"]["models"]["label_topics"].startswith("openai:")
     assert result["proposal"]["max_llm_calls"] > 0
+
+
+def test_decisions_is_in_the_approved_plan_and_keeps_excluded_messages_in_review(
+    client, monkeypatch
+):
+    from foco_social import tweet_analysis
+    from foco_social.schemas import Assignments, TopicLabels
+
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+
+    class PilotLLM:
+        enabled = True
+        calls = 0
+        cache_hits = 0
+
+        def __init__(self, settings):
+            pass
+
+        def structured(self, schema, system, user, *, task):
+            return TopicLabels(topics=[]) if task == "label_topics" else Assignments(assignments=[])
+
+    sent = []
+
+    def fake_decide(provider, key, evidence, questions):
+        assert provider == "openai"
+        sent.append(len(questions))
+        return {name: "irrelevant" if name == "relevance_0" else "relevant" for name in questions}
+
+    monkeypatch.setattr(monitoring, "LLM", PilotLLM)
+    monkeypatch.setattr(tweet_analysis, "decide", fake_decide)
+    state = client.post("/api/sessions", json={"use_llm": True}).json()
+    state = client.post(
+        f"/api/sessions/{state['id']}/messages",
+        json={"content": "Debate presidencial", "keywords": ["debate"]},
+    ).json()
+    assert "decisions" in state["proposal"]["classification_options"]
+    scope = {**state["proposal"]["scope"], "classification": "decisions", "max_tweets": 24}
+    edited = decide(client, state, "edit", scope=scope).json()
+    assert edited["proposal"]["models"]["classify_tweets"] == "openai:decisions/gpt-6-luna"
+    assert sent == []
+    result = decide(client, edited, "approve").json()["result"]
+    assert sent == [20, 4]
+    assert result["coverage"]["retrieved"] == 24
+    assert result["coverage"]["included"] == len(result["assignments"]) == 22
+    assert sum(review["relevance"] == "irrelevant" for review in result["tweet_reviews"]) == 2

@@ -14,11 +14,21 @@ from sqlalchemy.orm import Session
 from foco_social.analysis_tools import NoTweetsFound
 from foco_social.config import Settings
 from foco_social.db.models import MonitoringSessionRow
-from foco_social.llm import LLM, resolve_route, validate_analysis_llm
+from foco_social.decisions import DECISION_MODELS, decision_key
+from foco_social.llm import LLM, resolve_route, validate_analysis_llm, validate_llm_task
 from foco_social.observability import MemorySink, Tracer, use_tracer
 from foco_social.runner import run_analysis
 from foco_social.schemas import Topic
+from foco_social.sources import StaticSource
 from foco_social.trace_view import summarize_trace
+from foco_social.tweet_analysis import (
+    BATCH_SIZE,
+    MAX_CLASSIFIED,
+    Classifier,
+    Coverage,
+    ReviewedSource,
+    TweetReview,
+)
 
 log = logging.getLogger(__name__)
 MAX_PILOT_TWEETS = 300
@@ -52,11 +62,15 @@ class PilotScope(BaseModel):
     since: AwareDatetime | None = None
     until: AwareDatetime | None = None
     max_tweets: int = Field(100, ge=12, le=MAX_PILOT_TWEETS)
+    classification: Classifier = "local"
+    sentiment_target: Keyword | None = None
 
     @model_validator(mode="after")
     def ordered_dates(self):
         if self.since and self.until and self.since > self.until:
             raise ValueError("La fecha inicial debe ser anterior o igual a la final.")
+        if self.sentiment_target and self.classification == "local":
+            raise ValueError("Para estimar sentimiento seleccioná un clasificador con IA.")
         return self
 
 
@@ -77,6 +91,7 @@ class Proposal(BaseModel):
     models: dict[str, str]
     max_cost_usd: float | None
     max_llm_calls: int
+    classification_options: list[Classifier] = Field(default_factory=lambda: ["local"])
 
 
 class Decision(BaseModel):
@@ -101,6 +116,8 @@ class PilotResult(BaseModel):
     assignments: list[dict[str, str]]
     stats: dict
     trace: dict
+    tweet_reviews: list[TweetReview] = Field(default_factory=list)
+    coverage: Coverage | None = None
 
 
 class MonitoringSession(BaseModel):
@@ -224,7 +241,15 @@ class MonitoringService:
             return state
 
         current = self._proposal(state, proposal.scope, proposal.reason)
-        if current.model_copy(update={"id": proposal.id}) != proposal:
+        if (
+            current.model_copy(
+                update={
+                    "id": proposal.id,
+                    "classification_options": proposal.classification_options,
+                }
+            )
+            != proposal
+        ):
             raise SessionConflict("Cambió la configuración del piloto. Revisá y editá el plan.")
         state.status = "running"
         # Reclamar la propuesta antes de ejecutar evita repetir el piloto ante reintentos HTTP.
@@ -238,11 +263,6 @@ class MonitoringService:
 
         try:
             state.result = self._execute(state, proposal)
-            state.status = "completed"
-        except NoTweetsFound:
-            state.result = PilotResult(
-                topics=[], assignments=[], stats={"n_tweets": 0, "status": "no_matches"}, trace={}
-            )
             state.status = "completed"
         except Exception:
             log.exception("No se pudo ejecutar el piloto de %s", state.id)
@@ -285,6 +305,10 @@ class MonitoringService:
             raise SessionConflict("El dataset del piloto no está disponible.") from exc
         revision = sha256(f"{path}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()
         models = {}
+        classification_options: list[Classifier] = ["local"]
+        classification_calls = 0
+        if not state.use_llm and scope.classification != "local":
+            raise SessionConflict("La sesión está configurada sin IA.")
         if state.use_llm:
             validate_analysis_llm(settings, scope.keywords)
             if settings.llm_provider == "none":
@@ -292,6 +316,22 @@ class MonitoringService:
             for task in ("label_topics", "reassign"):
                 route = resolve_route(settings, task)
                 models[task] = f"{route.provider}:{route.model}"
+            route = resolve_route(settings, "classify_tweets")
+            classification_options.append("structured")
+            if route.provider in DECISION_MODELS and not route.base_url:
+                classification_options.append("decisions")
+            if scope.classification not in classification_options:
+                raise SessionConflict("Decisions requiere el endpoint oficial de OpenAI o Google.")
+            if scope.classification == "structured":
+                validate_llm_task(settings, "classify_tweets")
+                models["classify_tweets"] = f"{route.provider}:{route.model}"
+            elif scope.classification == "decisions":
+                decision_key(settings, route.provider)
+                models["classify_tweets"] = (
+                    f"{route.provider}:decisions/{DECISION_MODELS[route.provider]}"
+                )
+            if scope.classification != "local":
+                classification_calls = ceil(min(scope.max_tweets, MAX_CLASSIFIED) / BATCH_SIZE)
         return Proposal(
             id=uuid4().hex,
             scope=scope,
@@ -301,25 +341,63 @@ class MonitoringService:
             models=models,
             max_cost_usd=settings.max_cost_usd if state.use_llm else None,
             max_llm_calls=(
-                1 + ceil(min(scope.max_tweets, settings.max_llm_reassign) / 40) if models else 0
+                1
+                + ceil(min(scope.max_tweets, settings.max_llm_reassign) / 40)
+                + classification_calls
+                if models
+                else 0
             ),
+            classification_options=classification_options,
         )
 
     def _execute(self, state: MonitoringSession, proposal: Proposal) -> PilotResult:
         sink = MemorySink()
         scope = proposal.scope
-        result = run_analysis(
-            self._run_settings(state),
-            theme=scope.theme,
-            keywords=scope.keywords,
-            since=scope.since,
-            until=scope.until,
-            n_topics=3,
-            depth=1,
-            max_tweets=scope.max_tweets,
-            trace_sink=sink,
-            run_id=proposal.id,
+        settings = self._run_settings(state)
+        llm = LLM(settings)
+        provider = (
+            resolve_route(settings, "classify_tweets").provider
+            if scope.classification != "local"
+            else "none"
         )
+        source = ReviewedSource(
+            StaticSource(settings.data_path),
+            llm,
+            theme=scope.theme,
+            situation=state.messages[0].content,
+            mode=scope.classification,
+            sentiment_target=scope.sentiment_target,
+            provider=provider,
+            key=decision_key(settings, provider) if scope.classification == "decisions" else None,
+        )
+        try:
+            result = run_analysis(
+                settings,
+                theme=scope.theme,
+                keywords=scope.keywords,
+                since=scope.since,
+                until=scope.until,
+                n_topics=3,
+                depth=1,
+                max_tweets=scope.max_tweets,
+                trace_sink=sink,
+                run_id=proposal.id,
+                llm=llm,
+                source=source,
+            )
+        except NoTweetsFound:
+            summary = summarize_trace(sink.spans)
+            summary.pop("errors", None)
+            status = "no_relevant" if source.reviews else "no_matches"
+            summary["status"] = status
+            return PilotResult(
+                topics=[],
+                assignments=[],
+                stats={"n_tweets": 0, "status": status},
+                trace=summary,
+                tweet_reviews=source.reviews,
+                coverage=source.coverage,
+            )
         summary = summarize_trace(sink.spans)
         summary.pop("errors", None)
         return PilotResult(
@@ -327,4 +405,6 @@ class MonitoringService:
             assignments=result.assignments_frame().to_dict("records"),
             stats=result.stats,
             trace=summary,
+            tweet_reviews=source.reviews,
+            coverage=source.coverage,
         )
