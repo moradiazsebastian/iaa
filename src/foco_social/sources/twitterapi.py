@@ -18,6 +18,7 @@ from foco_social.schemas import Tweet
 ENDPOINT = "https://api.twitterapi.io/twitter/tweet/advanced_search"
 MAX_LIVE_TWEETS = 80
 MAX_REQUESTS = 5
+MAX_PLAN_REQUESTS = 10
 MAX_PAGE_ROWS = 20
 DOWNLOAD_TIME_BUDGET = 30
 PRICE_PER_ROW = 0.00015
@@ -40,8 +41,9 @@ class LiveQuery(BaseModel):
 
 
 class LiveSearchPlan(BaseModel):
-    queries: list[LiveQuery] = Field(min_length=1, max_length=MAX_REQUESTS)
-    max_requests: int = Field(MAX_REQUESTS, ge=1, le=MAX_REQUESTS)
+    queries: list[LiveQuery] = Field(min_length=1, max_length=MAX_PLAN_REQUESTS)
+    max_requests: int = Field(MAX_REQUESTS, ge=1, le=MAX_PLAN_REQUESTS)
+    max_request_limit: int = MAX_PLAN_REQUESTS
     max_cost_usd: float = round(MAX_REQUESTS * MAX_PAGE_ROWS * PRICE_PER_ROW, 6)
     sampled_windows: bool = False
     max_duration_seconds: int = DOWNLOAD_TIME_BUDGET
@@ -134,7 +136,12 @@ def compile_search(
     until: datetime,
     *,
     clauses: list[SearchClause] | None = None,
+    max_requests: int = MAX_REQUESTS,
 ) -> LiveSearchPlan:
+    if not 1 <= max_requests <= MAX_PLAN_REQUESTS:
+        raise ValueError(
+            f"El límite de descarga debe estar entre 1 y {MAX_PLAN_REQUESTS} solicitudes."
+        )
     since = since.astimezone(timezone.utc).replace(microsecond=0)
     until = until.astimezone(timezone.utc).replace(microsecond=0)
     start, end = int(since.timestamp()), int(until.timestamp())
@@ -155,14 +162,14 @@ def compile_search(
             current = []
         current.append(term)
     groups.append(" OR ".join(current))
-    if len(groups) > MAX_REQUESTS:
+    if len(groups) > max_requests:
         raise ValueError("Reducí los términos para respetar el máximo de consultas.")
     windows = [(since, until)]
     sampled = until - since > RECENT_WINDOW
     if sampled:
         # Spread the budget over the selected period so an old interval does not
         # silently turn into a sample from just its latest day.
-        count = min(MAX_REQUESTS // len(groups), 3)
+        count = min(max_requests // len(groups), 3)
         step = (until - since - timedelta(days=1)) / max(1, count - 1)
         first = since + (until - since - timedelta(days=1)) / 2 if count == 1 else since
         windows = [(first + step * i, first + step * i + timedelta(days=1)) for i in range(count)]
@@ -175,7 +182,13 @@ def compile_search(
         for left, right in windows
         for group in groups
     ]
-    return LiveSearchPlan(queries=queries, sampled_windows=sampled)
+    return LiveSearchPlan(
+        queries=queries,
+        sampled_windows=sampled,
+        max_requests=max_requests,
+        max_cost_usd=round(max_requests * MAX_PAGE_ROWS * PRICE_PER_ROW, 6),
+        max_duration_seconds=DOWNLOAD_TIME_BUDGET + 6 * max(0, max_requests - MAX_REQUESTS),
+    )
 
 
 class TwitterApiSource:

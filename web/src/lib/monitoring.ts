@@ -14,6 +14,7 @@ interface LiveQuery {
 interface LiveSearchPlan {
   queries: LiveQuery[];
   max_requests: number;
+  max_request_limit?: number;
   max_cost_usd: number;
   sampled_windows: boolean;
   max_duration_seconds?: number;
@@ -49,6 +50,7 @@ export interface PilotScope {
   since: string | null;
   until: string | null;
   max_tweets: number;
+  max_download_requests?: number | null;
   source?: TweetSource;
   live_clauses?: LiveSearchClause[] | null;
   broadening_terms?: string[] | null;

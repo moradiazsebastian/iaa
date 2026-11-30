@@ -334,6 +334,74 @@ def test_conversation_accepts_aprobar_el_plan_as_explicit_approval(client, monke
     assert completed["decisions"][-1]["decision"]["action"] == "approve"
 
 
+def test_conversation_updates_download_budget_and_accepts_revised_plan(client, monkeypatch):
+    import json
+
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake-tweet-test")
+    state = client.post("/api/sessions", json={"source": "twitterapi"}).json()
+    path = f"/api/sessions/{state['id']}"
+    original = client.post(
+        f"{path}/messages", json={"content": "Reacciones al debate", "keywords": ["debate"]}
+    ).json()
+    old_id = original["proposal"]["id"]
+    executed = []
+    calls = []
+
+    class Orchestrator:
+        def __init__(self, settings):
+            pass
+
+        def structured(self, schema, system, user, *, task):
+            message = json.loads(user)
+            assert task == "orchestrate"
+            assert message["context"]["editable_limits"]["max_download_requests"] == 10
+            calls.append(message["message"])
+            return schema(
+                action="revise",
+                reply="Ajusté el límite de solicitudes.",
+                since=None,
+                until=None,
+                keywords=None,
+                live_clauses=None,
+                max_download_requests=11 if "11" in message["message"] else 8,
+            )
+
+    def execute(_, state, proposal):
+        executed.append(proposal.live_search.max_requests)
+        return monitoring.PilotResult(
+            topics=[], assignments=[], stats={"status": "succeeded"}, trace={}
+        )
+
+    monkeypatch.setattr(monitoring, "LLM", Orchestrator)
+    monkeypatch.setattr(monitoring.MonitoringService, "_execute", execute)
+
+    def turn(text, proposal_id):
+        return client.post(
+            f"{path}/turns",
+            json={
+                "id": str(uuid4()),
+                "proposal_id": proposal_id,
+                "content": text,
+            },
+        )
+
+    out_of_range = turn("Permitir hasta 11 solicitudes de descarga", old_id).json()
+    assert out_of_range["proposal"]["id"] == old_id
+    assert "1 y 10" in out_of_range["turns"][-1]["reply"]
+    revised = turn("Permitir hasta 8 solicitudes de descarga", old_id).json()
+    assert revised["status"] == "awaiting_approval" and executed == []
+    plan = revised["proposal"]
+    assert plan["id"] != old_id
+    assert plan["live_search"]["max_requests"] == 8
+    assert plan["live_search"]["max_cost_usd"] == pytest.approx(0.024)
+    assert plan["live_search"]["max_duration_seconds"] == 48
+    assert turn("Aceptar el plan", old_id).status_code == 409
+    assert turn("Aceptar el plan", plan["id"]).json()["status"] == "completed"
+    assert len(calls) == 2 and executed == [8]
+
+
 def test_approval_rejects_changed_dataset_even_if_name_is_the_same(
     client, sample_csv, tmp_path, monkeypatch
 ):

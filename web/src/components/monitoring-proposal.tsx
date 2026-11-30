@@ -47,6 +47,7 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
       });
     const broadeningTerms = splitKeywords(String(data.get("broadening-terms") ?? ""));
     const limit = Number(data.get("limit"));
+    const requests = proposal.live_search ? Number(data.get("download-limit")) : null;
     const from = String(data.get("since") ?? "");
     const to = String(data.get("until") ?? "");
     if (theme.length < 2 || !validKeywords(keywords)) {
@@ -55,6 +56,10 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
     }
     if (!Number.isInteger(limit) || limit < 12 || limit > maxTweets) {
       setError(`El límite debe estar entre 12 y ${maxTweets} mensajes.`);
+      return;
+    }
+    if (proposal.live_search && (requests === null || !Number.isInteger(requests) || requests < 1 || requests > (proposal.live_search.max_request_limit ?? 10))) {
+      setError(`Ingresá entre 1 y ${proposal.live_search.max_request_limit ?? 10} solicitudes de descarga.`);
       return;
     }
     if (live && (liveClauses.length > 20 || liveClauses.some(({ terms }) => terms.length > 5 || !validKeywords(terms)))) {
@@ -78,6 +83,7 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
       proposal_id: proposal.id,
       scope: {
         theme, keywords, max_tweets: limit, since, until, source: scope.source ?? "dataset",
+        max_download_requests: requests,
         classification: classifier, sentiment_target: sentimentTarget,
         live_clauses: liveClauses.length ? liveClauses : null,
         broadening_terms: broadeningTerms.length ? broadeningTerms : null,
@@ -132,6 +138,13 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
             <label htmlFor="pilot-limit">Máximo de mensajes</label>
             <input id="pilot-limit" name="limit" type="number" required min={12} max={maxTweets} defaultValue={scope.max_tweets} />
           </div>
+          {proposal.live_search && (
+            <div className="field-block">
+              <label htmlFor="pilot-download-limit">Máximo de solicitudes de descarga</label>
+              <input id="pilot-download-limit" name="download-limit" type="number" required min={1}
+                max={proposal.live_search.max_request_limit ?? 10} defaultValue={proposal.live_search.max_requests} />
+            </div>
+          )}
           <div className="monitor-dates">
             <div className="field-block">
               <label htmlFor="pilot-since">Desde (hora local)</label>
