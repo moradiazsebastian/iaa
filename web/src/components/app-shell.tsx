@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import useSWR from "swr";
-import { ArrowDownRight, History, RotateCw } from "lucide-react";
+import { ArrowDownRight, History, MessageSquareText, RotateCw } from "lucide-react";
 import { UserMenu } from "@/components/user-menu";
 import { fetchAnalysisOptions } from "@/lib/api";
 
@@ -12,7 +12,7 @@ const optionsConfig = { revalidateOnFocus: false, shouldRetryOnError: false };
 interface AppShellProps {
   breadcrumb: string;
   /** Sección marcada en la barra lateral (la indica cada página). */
-  section: "new" | "history";
+  section: "new" | "monitoring" | "history";
   children: ReactNode;
 }
 
@@ -20,6 +20,7 @@ interface AppShellProps {
 export function AppShell({ breadcrumb, section, children }: AppShellProps) {
   const { data: options, error, isLoading, mutate } = useSWR("/api/options", fetchAnalysisOptions, optionsConfig);
   const isNew = section === "new";
+  const inMonitoring = section === "monitoring";
   const inHistory = section === "history";
 
   const statusLabel = isLoading
@@ -40,6 +41,9 @@ export function AppShell({ breadcrumb, section, children }: AppShellProps) {
         <nav className="side-nav">
           <Link className={`nav-link${isNew ? " is-active" : ""}`} href="/" aria-current={isNew ? "page" : undefined}>
             <span className="nav-mark" aria-hidden="true" />Nuevo análisis
+          </Link>
+          <Link className={`nav-link${inMonitoring ? " is-active" : ""}`} href="/monitoreo" aria-current={inMonitoring ? "page" : undefined}>
+            <MessageSquareText aria-hidden="true" />Monitoreo
           </Link>
           <Link className={`nav-link${inHistory ? " is-active" : ""}`} href="/historial" aria-current={inHistory ? "page" : undefined}>
             <History aria-hidden="true" />Historial

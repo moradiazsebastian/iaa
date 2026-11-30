@@ -1,0 +1,129 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import { Check, Pencil } from "lucide-react";
+import { formatNumber, formatUsd } from "@/lib/format";
+import type { Decision, PilotProposal } from "@/lib/monitoring";
+import { editedDateTime, localDateTime, splitKeywords, validKeywords } from "@/lib/monitoring-input";
+
+function dateLabel(value: string) {
+  return new Intl.DateTimeFormat("es-AR", { dateStyle: "medium", timeStyle: "short" })
+    .format(new Date(value));
+}
+
+interface Props {
+  proposal: PilotProposal;
+  pending: boolean;
+  busy: boolean;
+  onDecision: (decision: Decision) => Promise<void>;
+}
+
+export function MonitoringProposal({ proposal, pending, busy, onDecision }: Props) {
+  const [editing, setEditing] = useState(false);
+  const [error, setError] = useState("");
+  const { scope } = proposal;
+  const models = [...new Set(Object.values(proposal.models))];
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setError("");
+    const data = new FormData(event.currentTarget);
+    const theme = String(data.get("theme") ?? "").trim();
+    const keywords = splitKeywords(String(data.get("keywords") ?? ""));
+    const limit = Number(data.get("limit"));
+    const from = String(data.get("since") ?? "");
+    const to = String(data.get("until") ?? "");
+    if (theme.length < 2 || !validKeywords(keywords)) {
+      setError("Escribí un tema y entre 1 y 20 palabras clave de hasta 100 caracteres.");
+      return;
+    }
+    if (!Number.isInteger(limit) || limit < 12 || limit > 300) {
+      setError("El límite debe estar entre 12 y 300 mensajes.");
+      return;
+    }
+    const since = editedDateTime(from, scope.since);
+    const until = editedDateTime(to, scope.until);
+    if (since && until && Date.parse(since) > Date.parse(until)) {
+      setError("La fecha inicial debe ser anterior o igual a la final.");
+      return;
+    }
+    void onDecision({
+      action: "edit",
+      proposal_id: proposal.id,
+      scope: { theme, keywords, max_tweets: limit, since, until },
+    });
+  }
+
+  return (
+    <section className="monitor-proposal" aria-label="Propuesta de búsqueda">
+      <h3>Plan de búsqueda piloto</h3>
+      {editing && pending ? (
+        <form className="monitor-scope-form" onSubmit={save}>
+          <div className="field-block">
+            <label htmlFor="pilot-theme">Tema</label>
+            <input id="pilot-theme" name="theme" required minLength={2} maxLength={200} defaultValue={scope.theme} />
+          </div>
+          <div className="field-block">
+            <label htmlFor="pilot-keywords">Palabras clave</label>
+            <textarea id="pilot-keywords" name="keywords" required rows={3} defaultValue={scope.keywords.join(", ")} />
+          </div>
+          <div className="field-block">
+            <label htmlFor="pilot-limit">Máximo de mensajes</label>
+            <input id="pilot-limit" name="limit" type="number" required min={12} max={300} defaultValue={scope.max_tweets} />
+          </div>
+          <div className="monitor-dates">
+            <div className="field-block">
+              <label htmlFor="pilot-since">Desde (hora local)</label>
+              <input id="pilot-since" name="since" type="datetime-local" defaultValue={localDateTime(scope.since)} />
+            </div>
+            <div className="field-block">
+              <label htmlFor="pilot-until">Hasta (hora local)</label>
+              <input id="pilot-until" name="until" type="datetime-local" defaultValue={localDateTime(scope.until)} />
+            </div>
+          </div>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <div className="monitor-actions">
+            <button className="primary-button" type="submit" disabled={busy}>Guardar cambios</button>
+            <button className="secondary-button" type="button" disabled={busy} onClick={() => setEditing(false)}>Cancelar</button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <p className="monitor-theme">{scope.theme}</p>
+          {proposal.reason && <p className="monitor-reason">{proposal.reason}</p>}
+          <ul className="monitor-keywords" aria-label="Palabras clave">
+            {scope.keywords.map((word, index) => <li key={`${word}-${index}`}>{word}</li>)}
+          </ul>
+          <dl className="monitor-facts">
+            <div><dt>Fuente</dt><dd>{proposal.dataset}</dd></div>
+            <div><dt>Máximo</dt><dd>{formatNumber(scope.max_tweets)} mensajes</dd></div>
+            <div>
+              <dt>Período</dt>
+              <dd>{scope.since || scope.until ? [
+                scope.since ? `Desde ${dateLabel(scope.since)}` : null,
+                scope.until ? `hasta ${dateLabel(scope.until)}` : null,
+              ].filter(Boolean).join(" ") : "Sin filtro por fecha"}</dd>
+            </div>
+            <div><dt>Uso de IA</dt><dd>{proposal.max_llm_calls ? `Hasta ${proposal.max_llm_calls} llamadas` : "Sin IA"}</dd></div>
+            {models.length > 0 && <div><dt>Modelos</dt><dd>{models.join(", ")}</dd></div>}
+            {proposal.max_cost_usd !== null && <div><dt>Presupuesto de referencia</dt><dd>{formatUsd(proposal.max_cost_usd)}</dd></div>}
+          </dl>
+          {pending && (
+            <div className="monitor-actions">
+              <button className="primary-button" type="button" disabled={busy} onClick={() => void onDecision({ action: "approve", proposal_id: proposal.id })}>
+                Aprobar y ejecutar <Check aria-hidden="true" />
+              </button>
+              <button className="secondary-button" type="button" disabled={busy} onClick={() => { setError(""); setEditing(true); }}>
+                <Pencil aria-hidden="true" />Editar plan
+              </button>
+              <button className="secondary-button" type="button" disabled={busy} onClick={() => void onDecision({ action: "reject", proposal_id: proposal.id })}>
+                Rechazar
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

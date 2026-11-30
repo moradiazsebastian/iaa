@@ -47,7 +47,9 @@ Antes de abrir un pull request que toque `web/`: `pnpm lint && pnpm build`. La C
 
 El piloto separa planificación, aprobación y ejecución. Requiere una base configurada
 con la migración `0005` (`foco db upgrade`). Usa el dataset local de `DATA_PATH`.
-Se puede probar desde `/docs`. La interfaz de chat se agrega en el próximo incremento.
+En la web, abrí **Monitoreo**, empezá una sesión y describí la situación. El plan aparece
+en la conversación para editar, aprobar o rechazar. Guardá la URL de la sesión para
+volver a la misma conversación y a sus resultados. También se puede probar desde `/docs`.
 
 | Pedido | Qué hace |
 |---|---|
