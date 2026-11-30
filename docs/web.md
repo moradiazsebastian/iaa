@@ -65,6 +65,29 @@ opcional `MAX_COST_USD` conserva la semántica estimada de las corridas actuales
 El piloto usa KMeans con un nivel y hasta tres tópicos. Un resultado vacío se registra
 como `completed`, con `result.stats.status = "no_matches"`.
 
+En **Editar plan**, se puede elegir el clasificador de los mensajes:
+
+- **Reglas locales** extraen menciones y hashtags, y marcan relevancia aproximada.
+- **Modelo con salida estructurada** usa la etapa `classify_tweets`. Se puede apuntar a un
+  modelo liviano del proveedor existente, por ejemplo Claude Haiku, GPT-OSS 20B en Groq
+  o un modelo local con JSON Schema en Ollama.
+- **API Decisions** está disponible si la etapa apunta al endpoint oficial de OpenAI o Google.
+  Usa `gpt-6-luna` o `gemini-decision-1`, respectivamente, con la clave de ese proveedor.
+  Estas llamadas usan sus modelos dedicados aunque `LLM_TASKS` indique otro modelo
+  para la opción de salida estructurada.
+
+Un plan nuevo propone primero **API Decisions** cuando la ruta oficial y su clave están
+configuradas. Si esa opción no está disponible, propone **Modelo con salida estructurada**
+si la etapa tiene un modelo configurado, o **Reglas locales** en los demás casos.
+La selección se muestra antes de aprobar y puede cambiarse en **Editar plan**.
+
+Los dos modos con IA revisan hasta 80 mensajes por piloto, 20 por lote. El plan permite
+especificar un aspecto para estimar sentimiento. Si la respuesta es inválida, se agota el
+presupuesto o falla una llamada a Decisions, se conservan las etiquetas locales de ese lote.
+El agrupamiento excluye mensajes marcados como irrelevantes y conserva los dudosos.
+El resultado muestra el total recuperado, los incluidos y los
+conteos de coincidencias por palabra clave antes y después del filtro.
+
 La espera de aprobación se guarda como estado en la base y no mantiene una petición
 abierta. La aprobación reclama la propuesta de forma atómica antes de lanzar el grafo
 actual. Repetir una aprobación devuelve el estado guardado. La ejecución del piloto

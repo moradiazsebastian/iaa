@@ -95,7 +95,13 @@ def validate_analysis_llm(settings: Settings, keywords: list[str] | None = None)
             continue
         if task == "refine_keywords" and (keywords or not settings.keyword_grounding):
             continue
-        _validate_route(settings, resolve_route(settings, task), task)
+        validate_llm_task(settings, task)
+
+
+def validate_llm_task(settings: Settings, task: str) -> Route:
+    route = resolve_route(settings, task)
+    _validate_route(settings, route, task)
+    return route
 
 
 def _is_invalid_generation(error: Exception) -> bool:

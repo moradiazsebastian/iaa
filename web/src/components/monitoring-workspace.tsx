@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, useTransition, type FormEvent } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import useSWR from "swr";
@@ -26,38 +26,40 @@ function Alert({ message }: { message: string }) {
 }
 
 export function StartMonitoring() {
+  const { bfcacheId } = useRouter();
+  return <NewMonitoringSession key={bfcacheId} />;
+}
+
+function NewMonitoringSession() {
   const router = useRouter();
   const { data: options, error: optionsError, mutate } = useSWR("/api/options", fetchAnalysisOptions, {
     shouldRetryOnError: false,
   });
   const [choice, setChoice] = useState<boolean | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [navigating, startNavigation] = useTransition();
   const [error, setError] = useState("");
   const [resumeSession, setResumeSession] = useState<string | null>(null);
   const locked = useRef(false);
+  const busy = submitting || navigating;
   const useLlm = Boolean(options?.llm_available && (choice ?? true));
 
   async function start(content: string, keywords: string[] | null) {
-    if (locked.current) return;
+    if (locked.current || navigating) return;
     locked.current = true;
-    setBusy(true);
+    setSubmitting(true);
     setError("");
-    let session: MonitoringSession;
+    let session: MonitoringSession | null = null;
     try {
       session = await createSession(useLlm);
-    } catch (error) {
-      setError(monitoringError(error));
-      setBusy(false);
-      locked.current = false;
-      return;
-    }
-    try {
       await sendSituation(session.id, content, keywords);
-      router.push(`/monitoreo/${encodeURIComponent(session.id)}`);
+      const destination = `/monitoreo/${encodeURIComponent(session.id)}`;
+      startNavigation(() => router.push(destination));
     } catch (error) {
       setError(monitoringError(error));
-      setResumeSession(session.id);
-      setBusy(false);
+      setResumeSession(session?.id ?? null);
+    } finally {
+      setSubmitting(false);
       locked.current = false;
     }
   }
@@ -238,8 +240,11 @@ function MonitoringResults({ result }: { result: PilotResult }) {
   return (
     <section className="results-card monitor-results" aria-labelledby="monitor-results-title">
       <h2 id="monitor-results-title">Resultados del piloto</h2>
+      {result.coverage && <MessageReview result={result} />}
       {stats.status === "no_matches" ? (
         <div className="inline-empty">La búsqueda no encontró mensajes. Podés empezar otra sesión con términos distintos.</div>
+      ) : stats.status === "no_relevant" ? (
+        <div className="inline-empty">Los mensajes recuperados quedaron fuera del análisis por relevancia.</div>
       ) : (
         <>
           <p className="monitor-result-summary">
@@ -256,6 +261,53 @@ function MonitoringResults({ result }: { result: PilotResult }) {
             </p>
           )}
         </>
+      )}
+    </section>
+  );
+}
+
+const relevanceLabels = { relevant: "Relevante", irrelevant: "Irrelevante", uncertain: "Dudoso" };
+const sentimentLabels = { positive: "Positivo", negative: "Negativo", neutral: "Neutral", uncertain: "Indeterminado" };
+
+function MessageReview({ result }: { result: PilotResult }) {
+  const coverage = result.coverage;
+  if (!coverage) return null;
+  const reviews = result.tweet_reviews ?? [];
+  return (
+    <section className="monitor-review" aria-label="Relevancia de los mensajes">
+      <h3>Revisión de mensajes</h3>
+      <p className="monitor-result-summary">
+        {formatNumber(coverage.retrieved)} recuperados · {formatNumber(coverage.included)} incluidos
+        {" · "}{formatNumber(coverage.relevance.uncertain)} dudosos · {formatNumber(coverage.relevance.irrelevant)} excluidos
+      </p>
+      <details>
+        <summary>Coincidencias por palabra clave</summary>
+        <div className="table-scroll">
+          <table className="assignment-table">
+            <thead><tr><th scope="col">Palabra clave</th><th scope="col">Recuperados</th><th scope="col">Incluidos</th></tr></thead>
+            <tbody>{Object.entries(coverage.retrieved_by_keyword).map(([word, count]) => (
+              <tr key={word}><td>{word}</td><td>{formatNumber(count)}</td><td>{formatNumber(coverage.included_by_keyword[word])}</td></tr>
+            ))}</tbody>
+          </table>
+        </div>
+      </details>
+      {reviews.length > 0 && (
+        <details>
+          <summary>Ver revisión por mensaje</summary>
+          <div className="table-scroll">
+            <table className="assignment-table">
+              <thead><tr><th scope="col">Mensaje</th><th scope="col">Relevancia</th><th scope="col">Menciones y hashtags</th><th scope="col">Sentimiento</th></tr></thead>
+              <tbody>{reviews.map((review) => (
+                <tr key={review.id}>
+                  <td>{review.text}</td>
+                  <td>{relevanceLabels[review.relevance]} <span className="tweet-id">{review.relevance_source === "model" ? "IA" : "Reglas locales"}</span></td>
+                  <td>{[...review.mentions, ...review.hashtags].join(", ") || "—"}</td>
+                  <td>{review.sentiment ? sentimentLabels[review.sentiment] : "—"}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </details>
       )}
     </section>
   );

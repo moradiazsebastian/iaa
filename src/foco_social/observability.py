@@ -38,6 +38,8 @@ DEFAULT_PRICES: dict[str, tuple[float, float]] = {
     # Groq: precio de lista; en su plan gratuito no se cobra, pero sirve de referencia
     "openai/gpt-oss-120b": (0.15, 0.60),
     "openai/gpt-oss-20b": (0.075, 0.30),
+    "openai:decisions/gpt-6-luna": (0.10, 0.0),
+    "google_genai:decisions/gemini-decision-1": (0.10, 0.0),
 }
 FREE_PROVIDERS = {"ollama", "none"}
 

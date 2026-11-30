@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { Check, Pencil } from "lucide-react";
 import { formatNumber, formatUsd } from "@/lib/format";
-import type { Decision, PilotProposal } from "@/lib/monitoring";
+import type { Classifier, Decision, PilotProposal } from "@/lib/monitoring";
 import { editedDateTime, localDateTime, splitKeywords, validKeywords } from "@/lib/monitoring-input";
 
 function dateLabel(value: string) {
@@ -18,10 +18,17 @@ interface Props {
   onDecision: (decision: Decision) => Promise<void>;
 }
 
+const classifierLabels: Record<Classifier, string> = {
+  local: "Reglas locales",
+  structured: "Modelo con salida estructurada",
+  decisions: "API Decisions",
+};
+
 export function MonitoringProposal({ proposal, pending, busy, onDecision }: Props) {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
   const { scope } = proposal;
+  const [classifier, setClassifier] = useState<Classifier>(scope.classification ?? "local");
   const models = [...new Set(Object.values(proposal.models))];
 
   function save(event: FormEvent<HTMLFormElement>) {
@@ -44,6 +51,8 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
     }
     const since = editedDateTime(from, scope.since);
     const until = editedDateTime(to, scope.until);
+    const sentimentTarget = classifier === "local"
+      ? null : String(data.get("sentiment-target") ?? "").trim() || null;
     if (since && until && Date.parse(since) > Date.parse(until)) {
       setError("La fecha inicial debe ser anterior o igual a la final.");
       return;
@@ -51,7 +60,10 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
     void onDecision({
       action: "edit",
       proposal_id: proposal.id,
-      scope: { theme, keywords, max_tweets: limit, since, until },
+      scope: {
+        theme, keywords, max_tweets: limit, since, until,
+        classification: classifier, sentiment_target: sentimentTarget,
+      },
     });
   }
 
@@ -64,6 +76,22 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
             <label htmlFor="pilot-theme">Tema</label>
             <input id="pilot-theme" name="theme" required minLength={2} maxLength={200} defaultValue={scope.theme} />
           </div>
+          {(proposal.classification_options?.length ?? 0) > 1 && (
+            <div className="field-block">
+              <label htmlFor="pilot-classifier">Clasificación de mensajes</label>
+              <select id="pilot-classifier" value={classifier} onChange={(event) => setClassifier(event.target.value as Classifier)}>
+                {proposal.classification_options?.map((mode) => <option key={mode} value={mode}>{classifierLabels[mode]}</option>)}
+              </select>
+              {classifier !== "local" && <p className="monitor-thread-note">El modelo revisa hasta 80 mensajes en lotes de 20.</p>}
+            </div>
+          )}
+          {classifier !== "local" && (
+            <div className="field-block">
+              <label htmlFor="pilot-sentiment">Aspecto para analizar sentimiento (opcional)</label>
+              <input id="pilot-sentiment" name="sentiment-target" maxLength={100}
+                defaultValue={scope.sentiment_target ?? ""} placeholder="Ej. propuestas económicas" />
+            </div>
+          )}
           <div className="field-block">
             <label htmlFor="pilot-keywords">Palabras clave</label>
             <textarea id="pilot-keywords" name="keywords" required rows={3} defaultValue={scope.keywords.join(", ")} />
@@ -106,6 +134,8 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
               ].filter(Boolean).join(" ") : "Sin filtro por fecha"}</dd>
             </div>
             <div><dt>Uso de IA</dt><dd>{proposal.max_llm_calls ? `Hasta ${proposal.max_llm_calls} llamadas` : "Sin IA"}</dd></div>
+            <div><dt>Clasificación</dt><dd>{classifierLabels[scope.classification ?? "local"]}</dd></div>
+            {scope.sentiment_target && <div><dt>Sentimiento sobre</dt><dd>{scope.sentiment_target}</dd></div>}
             {models.length > 0 && <div><dt>Modelos</dt><dd>{models.join(", ")}</dd></div>}
             {proposal.max_cost_usd !== null && <div><dt>Presupuesto de referencia</dt><dd>{formatUsd(proposal.max_cost_usd)}</dd></div>}
           </dl>

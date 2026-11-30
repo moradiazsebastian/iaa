@@ -10,6 +10,7 @@ dependencies = [
     "langchain-anthropic>=1.7",
     # Cliente compatible con OpenAI: OpenAI y Groq (el LLM de la app web)
     "langchain-openai>=1.0",
+    "httpx>=0.27",
     "langgraph>=1.0",
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
@@ -36,7 +37,7 @@ ollama = ["langchain-ollama>=1.0"]
 embeddings = ["sentence-transformers>=3.0"]
 # TOPIC_MODEL=bertopic (incluye los embeddings)
 bertopic = ["bertopic>=0.16", "sentence-transformers>=3.0", "umap-learn>=0.5"]
-dev = ["pytest>=8.0", "ruff>=0.6", "httpx>=0.27", "uvicorn>=0.30"]
+dev = ["pytest>=8.0", "ruff>=0.6", "uvicorn>=0.30"]
 
 [project.scripts]
 foco = "foco_social.cli:main"
