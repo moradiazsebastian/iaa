@@ -100,7 +100,7 @@ MIN_USEFUL_TWEETS = 12
 
 class SessionCreate(BaseModel):
     use_llm: bool = True
-    source: Source = "dataset"
+    source: Source | Literal["auto"] = "dataset"
 
 
 class Situation(BaseModel):

@@ -387,6 +387,11 @@ Monitor = Annotated[MonitoringService, Depends(_monitoring)]
 
 @app.post("/api/sessions", status_code=201)
 def create_session(req: SessionCreate, monitor: Monitor) -> MonitoringSession:
+    if req.source == "auto":
+        req = SessionCreate(
+            use_llm=req.use_llm,
+            source="twitterapi" if monitor.settings.twitterapi_io_api_key else "dataset",
+        )
     return monitor.store.create(req)
 
 

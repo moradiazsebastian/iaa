@@ -150,7 +150,6 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
         </form>
       ) : (
         <>
-          <p className="monitor-theme">{scope.theme}</p>
           {proposal.reason && <p className="monitor-reason">{proposal.reason}</p>}
           <ul className="monitor-keywords" aria-label="Palabras clave">
             {scope.keywords.map((word, index) => <li key={`${word}-${index}`}>{word}</li>)}
