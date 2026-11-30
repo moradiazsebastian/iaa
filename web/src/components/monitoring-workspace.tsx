@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, useTransition, type FormEvent } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import useSWR from "swr";
@@ -26,38 +26,40 @@ function Alert({ message }: { message: string }) {
 }
 
 export function StartMonitoring() {
+  const { bfcacheId } = useRouter();
+  return <NewMonitoringSession key={bfcacheId} />;
+}
+
+function NewMonitoringSession() {
   const router = useRouter();
   const { data: options, error: optionsError, mutate } = useSWR("/api/options", fetchAnalysisOptions, {
     shouldRetryOnError: false,
   });
   const [choice, setChoice] = useState<boolean | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [navigating, startNavigation] = useTransition();
   const [error, setError] = useState("");
   const [resumeSession, setResumeSession] = useState<string | null>(null);
   const locked = useRef(false);
+  const busy = submitting || navigating;
   const useLlm = Boolean(options?.llm_available && (choice ?? true));
 
   async function start(content: string, keywords: string[] | null) {
-    if (locked.current) return;
+    if (locked.current || navigating) return;
     locked.current = true;
-    setBusy(true);
+    setSubmitting(true);
     setError("");
-    let session: MonitoringSession;
+    let session: MonitoringSession | null = null;
     try {
       session = await createSession(useLlm);
-    } catch (error) {
-      setError(monitoringError(error));
-      setBusy(false);
-      locked.current = false;
-      return;
-    }
-    try {
       await sendSituation(session.id, content, keywords);
-      router.push(`/monitoreo/${encodeURIComponent(session.id)}`);
+      const destination = `/monitoreo/${encodeURIComponent(session.id)}`;
+      startNavigation(() => router.push(destination));
     } catch (error) {
       setError(monitoringError(error));
-      setResumeSession(session.id);
-      setBusy(false);
+      setResumeSession(session?.id ?? null);
+    } finally {
+      setSubmitting(false);
       locked.current = false;
     }
   }
