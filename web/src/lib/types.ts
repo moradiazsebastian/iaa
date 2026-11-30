@@ -124,6 +124,24 @@ export interface RunList {
   total: number;
 }
 
+export interface HistoryEntry {
+  kind: "quick" | "session";
+  id: string;
+  theme: string;
+  status: string;
+  user_email: string | null;
+  created_at: string;
+  n_tweets: number | null;
+  cost_usd: number | null;
+  method: string | null;
+  llm: string | null;
+}
+
+export interface HistoryPage {
+  entries: HistoryEntry[];
+  total: number;
+}
+
 export interface RunDetail extends RunSummary {
   params: Record<string, unknown>;
   /** null en corridas anteriores a que se guardara el plan. */

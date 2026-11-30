@@ -12,14 +12,14 @@ const optionsConfig = { revalidateOnFocus: false, shouldRetryOnError: false };
 interface AppShellProps {
   breadcrumb: string;
   /** Sección marcada en la barra lateral (la indica cada página). */
-  section: "new" | "monitoring" | "history";
+  section: "quick" | "monitoring" | "history";
   children: ReactNode;
 }
 
 /** Barra lateral y superior compartidas por todas las páginas de la app. */
 export function AppShell({ breadcrumb, section, children }: AppShellProps) {
   const { data: options, error, isLoading, mutate } = useSWR("/api/options", fetchAnalysisOptions, optionsConfig);
-  const isNew = section === "new";
+  const isQuick = section === "quick";
   const inMonitoring = section === "monitoring";
   const inHistory = section === "history";
 
@@ -39,16 +39,16 @@ export function AppShell({ breadcrumb, section, children }: AppShellProps) {
 
         <div className="rail-label">WORKSPACE</div>
         <nav className="side-nav">
-          <Link className={`nav-link${isNew ? " is-active" : ""}`} href="/" aria-current={isNew ? "page" : undefined}>
-            <span className="nav-mark" aria-hidden="true" />Nuevo análisis
+          <Link className={`nav-link${inMonitoring ? " is-active" : ""}`} href="/" aria-current={inMonitoring ? "page" : undefined}>
+            <MessageSquareText aria-hidden="true" />Chat
           </Link>
-          <Link className={`nav-link${inMonitoring ? " is-active" : ""}`} href="/monitoreo" aria-current={inMonitoring ? "page" : undefined}>
-            <MessageSquareText aria-hidden="true" />Monitoreo
+          <Link className={`nav-link${isQuick ? " is-active" : ""}`} href="/analisis" aria-current={isQuick ? "page" : undefined}>
+            <span className="nav-mark" aria-hidden="true" />Análisis rápido
           </Link>
           <Link className={`nav-link${inHistory ? " is-active" : ""}`} href="/historial" aria-current={inHistory ? "page" : undefined}>
             <History aria-hidden="true" />Historial
           </Link>
-          <Link className="nav-link" href="/#metodologia"><ArrowDownRight aria-hidden="true" />Cómo funciona</Link>
+          <Link className="nav-link" href="/analisis#metodologia"><ArrowDownRight aria-hidden="true" />Cómo funciona</Link>
         </nav>
 
         <div className="rail-bottom">

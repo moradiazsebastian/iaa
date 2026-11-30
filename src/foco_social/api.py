@@ -143,6 +143,24 @@ class RunList(BaseModel):
     total: int
 
 
+class HistoryEntry(BaseModel):
+    kind: Literal["quick", "session"]
+    id: str
+    theme: str
+    status: str
+    user_email: str | None
+    created_at: str
+    n_tweets: int | None
+    cost_usd: float | None
+    method: str | None
+    llm: str | None
+
+
+class HistoryPage(BaseModel):
+    entries: list[HistoryEntry]
+    total: int
+
+
 class RunDetail(RunSummary):
     params: dict
     keyword_plan: KeywordPlan | None = Field(
@@ -301,6 +319,23 @@ def list_runs(
     user_id = user.id if (mine and user) else None
     runs, total = _require_store().list_runs(user_id=user_id, limit=limit, offset=offset)
     return RunList(runs=runs, total=total)
+
+
+@app.get("/api/history")
+def list_history(
+    user: CurrentUser,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    mine: bool = False,
+) -> HistoryPage:
+    entries, total = _require_store().list_history(
+        user_id=user.id if user else None,
+        user_email=user.email if user else None,
+        mine=mine,
+        limit=limit,
+        offset=offset,
+    )
+    return HistoryPage(entries=entries, total=total)
 
 
 @app.get("/api/runs/{run_id}", response_model=RunDetail)

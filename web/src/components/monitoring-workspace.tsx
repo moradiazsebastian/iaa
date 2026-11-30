@@ -4,7 +4,7 @@ import { useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import useSWR from "swr";
-import { ArrowRight, CircleAlert, MessageSquareText, Plus } from "lucide-react";
+import { ArrowRight, CircleAlert, Plus } from "lucide-react";
 import { AssignmentTable } from "@/components/assignment-table";
 import { MonitoringProposal } from "@/components/monitoring-proposal";
 import { TopicTree } from "@/components/topic-tree";
@@ -33,19 +33,30 @@ export function StartMonitoring() {
   const [choice, setChoice] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [resumeSession, setResumeSession] = useState<string | null>(null);
   const locked = useRef(false);
   const useLlm = Boolean(options?.llm_available && (choice ?? true));
 
-  async function start() {
+  async function start(content: string, keywords: string[] | null) {
     if (locked.current) return;
     locked.current = true;
     setBusy(true);
     setError("");
+    let session: MonitoringSession;
     try {
-      const session = await createSession(useLlm);
+      session = await createSession(useLlm);
+    } catch (error) {
+      setError(monitoringError(error));
+      setBusy(false);
+      locked.current = false;
+      return;
+    }
+    try {
+      await sendSituation(session.id, content, keywords);
       router.push(`/monitoreo/${encodeURIComponent(session.id)}`);
     } catch (error) {
       setError(monitoringError(error));
+      setResumeSession(session.id);
       setBusy(false);
       locked.current = false;
     }
@@ -54,28 +65,24 @@ export function StartMonitoring() {
   return (
     <div className="monitor-workspace">
       <header className="monitor-heading">
-        <h1>Monitoreo</h1>
-        <p>Contá qué situación querés entender. Revisá el plan de búsqueda y decidí si se ejecuta.</p>
+        <div>
+          <h1>Chat de monitoreo</h1>
+          <p>Contá qué situación querés entender y revisá el plan antes de ejecutar la búsqueda.</p>
+        </div>
       </header>
-      <section className="config-card monitor-start" aria-label="Nueva sesión">
-        <MessageSquareText className="monitor-start-icon" aria-hidden="true" />
-        <h2>Nueva sesión</h2>
+      <section className="config-card monitor-thread" aria-label="Nueva conversación">
         <label className="monitor-ai-choice">
           <input type="checkbox" checked={useLlm} disabled={busy || !options?.llm_available} onChange={(event) => setChoice(event.target.checked)} />
           <span>Preparar el plan con IA</span>
         </label>
-        <p>{useLlm
-          ? "El asistente propondrá palabras clave a partir de tu descripción."
-          : "Podés indicar las palabras clave de la búsqueda."}</p>
         {options?.history_available === false && <Alert message="El servidor necesita una base de datos para guardar la sesión." />}
         {optionsError && <Alert message={monitoringError(optionsError)} />}
         {error && <Alert message={error} />}
-        <div className="monitor-actions">
-          <button className="primary-button" type="button" disabled={busy || !options || options.history_available === false} onClick={() => void start()}>
-            {busy ? "Creando sesión…" : "Empezar sesión"} <ArrowRight aria-hidden="true" />
-          </button>
-          {optionsError && <button className="secondary-button" type="button" onClick={() => void mutate()}>Reintentar conexión</button>}
-        </div>
+        {options && <SituationComposer busy={busy}
+          disabled={options.history_available === false || resumeSession !== null}
+          useLlm={useLlm} onSend={(content, keywords) => void start(content, keywords)} />}
+        {resumeSession && <Link className="text-link" href={`/monitoreo/${encodeURIComponent(resumeSession)}`}>Abrir la sesión creada</Link>}
+        {optionsError && <button className="secondary-button" type="button" onClick={() => void mutate()}>Reintentar conexión</button>}
       </section>
     </div>
   );
@@ -83,16 +90,17 @@ export function StartMonitoring() {
 
 interface ComposerProps {
   busy: boolean;
+  disabled?: boolean;
   useLlm: boolean;
   onSend: (content: string, keywords: string[] | null) => void;
 }
 
-function SituationComposer({ busy, useLlm, onSend }: ComposerProps) {
+function SituationComposer({ busy, disabled, useLlm, onSend }: ComposerProps) {
   const [error, setError] = useState("");
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || disabled) return;
     setError("");
     const data = new FormData(event.currentTarget);
     const content = String(data.get("situation") ?? "").trim();
@@ -123,7 +131,7 @@ function SituationComposer({ busy, useLlm, onSend }: ComposerProps) {
       )}
       {error && <Alert message={error} />}
       <div className="monitor-actions">
-        <button className="primary-button" type="submit" disabled={busy}>
+        <button className="primary-button" type="submit" disabled={busy || disabled}>
           {busy ? "Preparando plan…" : "Preparar plan"} <ArrowRight aria-hidden="true" />
         </button>
       </div>
@@ -179,7 +187,7 @@ export function MonitoringWorkspace() {
           <h1>Sesión de monitoreo</h1>
           <p>Conversación y resultados de la búsqueda piloto.</p>
         </div>
-        <Link className="secondary-button" href="/monitoreo"><Plus aria-hidden="true" />Nueva sesión</Link>
+        <Link className="secondary-button" href="/"><Plus aria-hidden="true" />Nueva sesión</Link>
       </header>
 
       {loadError && <Alert message={monitoringError(loadError)} />}

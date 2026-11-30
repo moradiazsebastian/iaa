@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from foco_social import api, monitoring
 from foco_social.auth import User, current_user
@@ -103,6 +104,42 @@ def test_session_is_private_to_its_owner(client, monkeypatch):
     monkeypatch.setitem(api.app.dependency_overrides, current_user, lambda: other)
     assert client.get(f"/api/sessions/{state['id']}").status_code == 404
     assert decide(client, state, "approve").status_code == 404
+
+
+def test_history_uses_session_proposal_and_result(client):
+    state = pilot(client)
+    completed = decide(client, state, "approve").json()
+    page = client.get("/api/history").json()
+    assert page["total"] == 1
+    entry = page["entries"][0]
+    assert (entry["id"], entry["kind"], entry["theme"], entry["status"]) == (
+        state["id"],
+        "session",
+        state["proposal"]["scope"]["theme"],
+        "completed",
+    )
+    assert entry["n_tweets"] == completed["result"]["stats"]["n_tweets"]
+
+
+def test_history_migration_preserves_sessions_created_at_revision_0005(tmp_path):
+    url = f"sqlite:///{(tmp_path / 'old.db').as_posix()}"
+    upgrade(url, "0005")
+    engine = get_engine(url)
+    with engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO monitoring_sessions (id, revision, state) VALUES (:id, 0, :state)"),
+            {
+                "id": "legacy",
+                "state": '{"created_at":"2026-11-29T12:00:00.123456Z","status":"draft"}',
+            },
+        )
+    upgrade(url)
+    with engine.connect() as connection:
+        date = connection.execute(
+            text("SELECT created_at FROM monitoring_sessions WHERE id = 'legacy'")
+        ).scalar_one()
+        assert date == "2026-11-29 12:00:00.123456"
+    engine.dispose()
 
 
 def test_approved_pilot_can_return_no_matches(client):

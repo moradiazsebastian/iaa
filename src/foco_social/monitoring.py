@@ -137,6 +137,7 @@ class SessionStore:
                 MonitoringSessionRow(
                     id=state.id,
                     owner_id=self.owner_id,
+                    created_at=state.created_at,
                     revision=0,
                     state=state.model_dump(mode="json"),
                 )

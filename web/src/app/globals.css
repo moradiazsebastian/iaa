@@ -497,11 +497,9 @@ a { color: inherit; text-decoration: none; }
 .monitor-workspace { max-width: 880px; margin: 0 auto; }
 .monitor-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
 .monitor-heading h1 { margin: 0 0 8px; font-size: clamp(28px, 4vw, 40px); line-height: 1.12; letter-spacing: -0.06em; }
-.monitor-heading p, .monitor-start > p { max-width: 62ch; margin: 0; color: var(--muted); line-height: 1.55; }
-.monitor-start, .monitor-thread { display: grid; gap: 16px; padding: clamp(16px, 3vw, 26px); }
-.monitor-start { max-width: 510px; justify-items: start; }
-.monitor-start h2, .monitor-thread h2, .monitor-results h2 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.03em; }
-.monitor-start-icon { width: 22px; height: 22px; color: #607b3f; }
+.monitor-heading p { max-width: 62ch; margin: 0; color: var(--muted); line-height: 1.55; }
+.monitor-thread { display: grid; gap: 16px; padding: clamp(16px, 3vw, 26px); }
+.monitor-thread h2, .monitor-results h2 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.03em; }
 .monitor-ai-choice { display: flex; gap: 10px; align-items: center; min-height: 36px; cursor: pointer; }
 .monitor-ai-choice input { width: 18px; height: 18px; accent-color: #718b40; }
 .monitor-thread-header { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
@@ -533,6 +531,7 @@ a { color: inherit; text-decoration: none; }
 .monitor-results .assignment-browser { margin-top: 20px; }
 .monitor-result-summary { margin: 8px 0 16px; }
 .monitor-results .monitor-thread-note { margin: 12px 0; }
+.history-description { margin: 6px 0 0; color: var(--muted); line-height: 1.45; }
 
 @media (max-width: 480px) {
   .monitor-heading { flex-wrap: wrap; }

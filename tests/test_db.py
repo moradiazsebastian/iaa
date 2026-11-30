@@ -16,6 +16,7 @@ from foco_social.api import app
 from foco_social.db import DatabaseSink, RunStore, get_engine, normalize_url
 from foco_social.db.migrate import upgrade
 from foco_social.db.models import Base
+from foco_social.monitoring import SessionCreate, SessionStore
 from foco_social.runner import run_analysis
 from foco_social.trace_view import summarize_trace
 
@@ -56,6 +57,31 @@ def test_migrations_match_the_models(db_url):
     with get_engine(db_url).connect() as conn:
         diff = compare_metadata(MigrationContext.configure(conn), Base.metadata)
     assert diff == []
+
+
+def test_history_paginates_quick_runs_and_sessions_without_exposing_other_sessions(store):
+    one, two = uuid.uuid4().hex, uuid.uuid4().hex
+    store.create_run("quick-one", "Debate", "kmeans", None, {}, user_id=one)
+    own = SessionStore(store.engine, one).create(SessionCreate(use_llm=False))
+    other = SessionStore(store.engine, two).create(SessionCreate(use_llm=False))
+    store.create_run("quick-two", "Encuestas", "lda", None, {}, user_id=two)
+
+    filters = {"user_id": one, "user_email": "one@example.test"}
+    page, total = store.list_history(**filters, mine=False, limit=2, offset=0)
+    assert total == 3
+    assert [(entry["kind"], entry["id"]) for entry in page] == [
+        ("quick", "quick-two"),
+        ("session", own.id),
+    ]
+    assert page[1]["theme"] == "Sesión sin iniciar"
+    assert page[1]["user_email"] == "one@example.test"
+    next_page, _ = store.list_history(**filters, mine=False, limit=2, offset=2)
+    assert [entry["id"] for entry in next_page] == ["quick-one"]
+
+    mine, total = store.list_history(**filters, mine=True, limit=10, offset=0)
+    assert total == 2
+    assert {entry["id"] for entry in mine} == {"quick-one", own.id}
+    assert all(entry["id"] != other.id for entry in page + next_page)
 
 
 def test_normalize_url_for_supabase_on_vercel():

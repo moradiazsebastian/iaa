@@ -48,7 +48,7 @@ export function ResultsPanel({
           <h2 id="results-title">Resultados</h2>
         </div>
         {result && (
-          <Link className="text-link" href="/#nuevo-analisis">
+          <Link className="text-link" href="/analisis#nuevo-analisis">
             Nuevo análisis <ArrowUpRight className="link-arrow" aria-hidden="true" />
           </Link>
         )}
@@ -77,7 +77,7 @@ export function ResultsPanel({
           <p className="section-kicker">EL ESPACIO ESTÁ LISTO</p>
           <h3>Convertí ruido en señales.</h3>
           <p>Elegí una temática y ejecutá el primer análisis para ver qué historias están creciendo.</p>
-          <a className="text-link" href="#nuevo-analisis">Configurar análisis <span aria-hidden="true">↗</span></a>
+          <Link className="text-link" href="/analisis#nuevo-analisis">Configurar análisis <span aria-hidden="true">↗</span></Link>
         </div>
       ) : (
         <>

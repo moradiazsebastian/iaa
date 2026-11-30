@@ -3,6 +3,7 @@ import type {
   AnalysisOptions,
   AnalysisRequest,
   AnalysisResult,
+  HistoryPage,
   RunDetail,
   RunList,
   Trace,
@@ -72,6 +73,9 @@ export const runsPath = (mine: boolean, offset: number, limit = 15) =>
   `/api/runs?limit=${limit}&offset=${offset}${mine ? "&mine=true" : ""}`;
 
 export const fetchRuns = (path: string) => requestJson<RunList>(path);
+export const historyPath = (mine: boolean, offset: number, limit = 15) =>
+  `/api/history?limit=${limit}&offset=${offset}${mine ? "&mine=true" : ""}`;
+export const fetchHistory = (path: string) => requestJson<HistoryPage>(path);
 export const fetchRun = (path: string) => requestJson<RunDetail>(path);
 export const fetchTrace = (path: string) => requestJson<Trace>(path);
 

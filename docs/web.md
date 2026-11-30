@@ -45,11 +45,11 @@ Antes de abrir un pull request que toque `web/`: `pnpm lint && pnpm build`. La C
 
 ### Sesiones de monitoreo
 
-El piloto separa planificación, aprobación y ejecución. Requiere una base configurada
-con la migración `0005` (`foco db upgrade`). Usa el dataset local de `DATA_PATH`.
-En la web, abrí **Monitoreo**, empezá una sesión y describí la situación. El plan aparece
-en la conversación para editar, aprobar o rechazar. Guardá la URL de la sesión para
-volver a la misma conversación y a sus resultados. También se puede probar desde `/docs`.
+El piloto separa planificación, aprobación y ejecución. Requiere una base actualizada
+con `foco db upgrade` y usa el dataset local de `DATA_PATH`. El **Chat** abre en `/`.
+Describí la situación y revisá el plan en la conversación para editar, aprobar o rechazar.
+El **Historial** combina tus sesiones y los análisis rápidos del equipo en orden cronológico.
+También se puede probar desde `/docs`.
 
 | Pedido | Qué hace |
 |---|---|
@@ -57,6 +57,7 @@ volver a la misma conversación y a sus resultados. También se puede probar des
 | `POST /api/sessions/{id}/messages` | Recibe `{"content": "Quiero monitorear el debate", "keywords": ["debate"]}`. `keywords` es opcional. Con IA y sin keywords, el perfil `orchestrate` arma la propuesta sin consultar el dataset. |
 | `GET /api/sessions/{id}` | Devuelve el estado, el mensaje, la propuesta, las decisiones y el resultado si existe. Con login, solo el dueño puede ver su sesión. |
 | `POST /api/sessions/{id}/decisions` | Recibe `proposal_id` y `action` (`approve`, `edit`, `reject`). Para `edit` enviá también el `scope` completo. La edición genera otro ID; hay que aprobar esa propuesta. |
+| `GET /api/history` | Lista paginada de sesiones propias y análisis rápidos. `mine=true` limita también los análisis rápidos a los propios cuando hay login. |
 
 La propuesta muestra términos, fechas, dataset, máximo de tweets (hasta 300),
 modelos de análisis y cantidad máxima de llamadas lógicas al LLM. El presupuesto
