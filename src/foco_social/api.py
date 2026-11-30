@@ -24,6 +24,7 @@ from foco_social.auth import User, current_user
 from foco_social.config import Settings, available_models, get_settings
 from foco_social.db import DatabaseSink, RunStore, get_engine
 from foco_social.evaluation.metrics import evaluate
+from foco_social.llm import LLMConfigurationError, validate_analysis_llm
 from foco_social.runner import run_analysis
 from foco_social.schemas import KeywordPlan, Topic
 from foco_social.sources import StaticSource
@@ -189,12 +190,17 @@ def create_run(req: RunRequest, user: CurrentUser) -> RunResponse:
     paso se escribe al terminar: `GET /api/runs/{run_id}/trace` muestra el avance.
     """
     settings = _settings(method=req.method, use_llm=req.use_llm)
-    if req.use_llm and not _llm_available(settings):
-        raise HTTPException(503, "No hay un LLM configurado. Reintentá con use_llm=false.")
-    if req.use_llm and req.model:
-        if req.model not in available_models(settings):
-            raise HTTPException(400, f"Modelo no disponible: {req.model}")
-        settings = settings.model_copy(update={"llm_model": req.model})
+    if req.use_llm:
+        if settings.llm_provider == "none":
+            raise HTTPException(503, "No hay un LLM configurado. Reintentá con use_llm=false.")
+        if req.model:
+            if req.model not in available_models(settings):
+                raise HTTPException(400, f"Modelo no disponible: {req.model}")
+            settings = settings.model_copy(update={"llm_model": req.model})
+        try:
+            validate_analysis_llm(settings, req.keywords)
+        except LLMConfigurationError as e:
+            raise HTTPException(503, str(e)) from e
 
     run_id = req.run_id or uuid.uuid4().hex
     store = _store(settings)
@@ -370,10 +376,10 @@ def _settings(method: str | None = None, use_llm: bool = True) -> Settings:
 
 
 def _llm_available(settings: Settings) -> bool:
-    keys = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
     if settings.llm_provider == "none":
         return False
-    if settings.llm_provider == "groq":
-        return bool(settings.groq_api_key)
-    key = keys.get(settings.llm_provider)
-    return key is None or bool(os.environ.get(key))
+    try:
+        validate_analysis_llm(settings)
+    except LLMConfigurationError:
+        return False
+    return True

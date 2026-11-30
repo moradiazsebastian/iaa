@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 from foco_social.config import Settings, get_settings
 from foco_social.evaluation.metrics import compare, evaluate, level
 from foco_social.graph.nodes import plan_keywords
-from foco_social.llm import LLM
+from foco_social.llm import LLM, LLMConfigurationError
 from foco_social.observability import JsonlSink, read_jsonl
 from foco_social.runner import AnalysisResult, run_analysis, save_run
 from foco_social.sources import StaticSource
@@ -31,7 +31,10 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
         sys.stdout.reconfigure(encoding="utf-8")
-    args.func(args)
+    try:
+        args.func(args)
+    except LLMConfigurationError as e:
+        sys.exit(str(e))
 
 
 def _build_parser() -> argparse.ArgumentParser:
