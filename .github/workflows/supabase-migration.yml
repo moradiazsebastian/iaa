@@ -1,0 +1,85 @@
+name: Migración de sesiones en Supabase
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Consultar la base o aplicar únicamente la migración 0005
+        type: choice
+        options: [inspect, upgrade-0005]
+        default: inspect
+
+permissions: {}
+
+concurrency:
+  group: supabase-production-migrations
+  cancel-in-progress: false
+
+jobs:
+  migration:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verificar la revisión y la tabla de sesiones
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+          MODE: ${{ inputs.mode }}
+          PGCONNECT_TIMEOUT: '10'
+        run: |
+          set -euo pipefail
+          if [ -z "${DATABASE_URL:-}" ]; then
+            echo '::error::Falta el secreto SUPABASE_DB_URL'
+            exit 1
+          fi
+          url="${DATABASE_URL%%\?*}?sslmode=require"
+          psql_args=(--no-psqlrc --dbname="$url" --set=ON_ERROR_STOP=1)
+          case "$MODE" in
+            inspect) ;;
+            upgrade-0005)
+              # SQL de la revisión 0005_monitoring_sessions.py, con verificación de la revisión inicial.
+              psql "${psql_args[@]}" <<'SQL'
+          BEGIN;
+          SET LOCAL lock_timeout = '5s';
+          SET LOCAL statement_timeout = '30s';
+          LOCK TABLE public.alembic_version IN EXCLUSIVE MODE;
+
+          DO $migration$
+          DECLARE
+              revisions text[];
+          BEGIN
+              SELECT array_agg(version_num::text) INTO revisions FROM public.alembic_version;
+              IF revisions IS DISTINCT FROM ARRAY['0004']::text[] THEN
+                  RAISE EXCEPTION 'La migración 0005 requiere exactamente la revisión 0004';
+              END IF;
+              IF to_regclass('public.monitoring_sessions') IS NOT NULL THEN
+                  RAISE EXCEPTION 'Ya existe monitoring_sessions en la revisión 0004';
+              END IF;
+          END;
+          $migration$;
+
+          CREATE TABLE public.monitoring_sessions (
+              id VARCHAR(32) PRIMARY KEY,
+              owner_id UUID,
+              revision INTEGER NOT NULL,
+              state JSONB NOT NULL
+          );
+          ALTER TABLE public.monitoring_sessions ENABLE ROW LEVEL SECURITY;
+          UPDATE public.alembic_version SET version_num = '0005' WHERE version_num = '0004';
+          COMMIT;
+          SQL
+              ;;
+            *) echo '::error::Modo de migración desconocido'; exit 1 ;;
+          esac
+          psql "${psql_args[@]}" --tuples-only --no-align <<'SQL'
+          BEGIN READ ONLY;
+          SET LOCAL statement_timeout = '15s';
+          SELECT 'revision=' || COALESCE(string_agg(version_num, ',' ORDER BY version_num), '(sin revisión)')
+            FROM public.alembic_version;
+          SELECT 'monitoring_sessions=' || (to_regclass('public.monitoring_sessions') IS NOT NULL)::text;
+          SELECT 'row_level_security=' || COALESCE(
+              (SELECT relrowsecurity::text FROM pg_class WHERE oid = to_regclass('public.monitoring_sessions')),
+              'n/a'
+          );
+          COMMIT;
+          SQL
