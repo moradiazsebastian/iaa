@@ -90,6 +90,29 @@ la versión vigente usando la misma decisión que el botón. Si el mensaje pide 
 la versión revisada vuelve a quedar pendiente.
 La API guarda los mensajes con la sesión y descarta aprobaciones para versiones anteriores.
 
+Después de una búsqueda, el mismo orquestador revisa la cobertura, la relevancia, los tópicos
+y el aporte de rondas anteriores. Puede recomendar cerrar, reformular las consultas, cubrir otro
+tramo o dividir un tópico. Las recomendaciones no inician descargas. Si falla la autorrevisión,
+los resultados se conservan y la búsqueda en vivo puede usar sus reglas de seguimiento.
+
+La división de tópicos y la reclasificación de los mensajes guardados tienen sus propias
+propuestas de aprobación. Pueden proponerse desde el chat o mediante
+`POST /api/sessions/{session_id}/analysis-actions`, y se resuelven con el ID de esa propuesta
+en `/decisions`. El widget muestra los mensajes involucrados, las llamadas previstas y una
+estimación de IA cuando el modelo tiene precio. Estas acciones no descargan nuevos mensajes.
+El número de subtemas se elige a partir del corpus y solo se publica una nueva versión si hay
+grupos suficientemente distintos. El selector de versiones permite volver a consultar el
+agrupamiento anterior.
+
+El resumen de sesión compara mensajes únicos, nuevos y relevantes por ronda, títulos de tópicos
+y brechas de cobertura registradas. También separa el costo estimado de X del costo observado de
+IA, incluidos los turnos de planificación, la autorrevisión y las acciones adicionales. Podés
+configurar `MONITORING_MAX_COST_USD` como límite de cada sesión nueva o enviar `max_cost_usd`
+al crear una sesión por API para usar un límite menor. La descarga reserva su máximo estimado
+antes de empezar. El costo del LLM se conoce al responder, por lo que el límite se comprueba
+entre llamadas. Si hay consumo sin precio, el subtotal visible es parcial y la sesión limitada
+pausa las acciones con costo cuando el saldo no se puede calcular.
+
 Los dos modos con IA revisan hasta 80 mensajes por piloto, 20 por lote. El plan permite
 especificar un aspecto para estimar sentimiento. Si la respuesta es inválida, se agota el
 presupuesto o falla una llamada a Decisions, se conservan las etiquetas locales de ese lote.

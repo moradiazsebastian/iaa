@@ -80,6 +80,7 @@ class ReviewedSource:
         provider: str,
         key: str | None,
         previous_reviews: dict[str, TweetReview] | None = None,
+        review_all: bool = False,
     ):
         self.source = source
         self.llm = llm
@@ -90,6 +91,7 @@ class ReviewedSource:
         self.provider = provider
         self.key = key
         self.previous_reviews = previous_reviews or {}
+        self.review_all = review_all
         self.reviews: list[TweetReview] = []
         self.coverage: Coverage | None = None
 
@@ -124,7 +126,8 @@ class ReviewedSource:
             for review in self.reviews
             if review.id not in reused
             and (
-                review.relevance == "uncertain"
+                self.review_all
+                or review.relevance == "uncertain"
                 or (self.sentiment_target and review.relevance == "relevant")
             )
         ][:MAX_CLASSIFIED]

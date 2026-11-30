@@ -77,7 +77,11 @@ def _sentence_model(model_name: str = DEFAULT_SENTENCE_MODEL):
 
 
 def cluster(
-    X: np.ndarray, n_clusters: int | None = None, seed: int = 42, max_k: int = 8
+    X: np.ndarray,
+    n_clusters: int | None = None,
+    seed: int = 42,
+    max_k: int = 8,
+    min_cluster_size: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """KMeans con k fijo, o elegido por silhouette si n_clusters es None.
 
@@ -87,12 +91,19 @@ def cluster(
     n = len(np.unique(X.round(6), axis=0))
     if n_clusters is None:
         candidates = range(2, min(max_k, n - 1) + 1)
-        if not candidates:
-            return np.zeros(X.shape[0], dtype=int), normalize(X.mean(axis=0, keepdims=True))
         scored = []
         for k in candidates:
             labels = KMeans(n_clusters=k, n_init=10, random_state=seed).fit_predict(X)
-            scored.append((silhouette_score(X, labels, metric="cosine"), -k))
+            if (
+                min_cluster_size is not None
+                and np.bincount(labels, minlength=k).min() < min_cluster_size
+            ):
+                continue
+            score = silhouette_score(X, labels, metric="cosine")
+            if min_cluster_size is None or score > 0.15:
+                scored.append((score, -k))
+        if not scored:
+            return np.zeros(X.shape[0], dtype=int), normalize(X.mean(axis=0, keepdims=True))
         n_clusters = -max(scored)[1]
 
     n_clusters = max(1, min(n_clusters, n))

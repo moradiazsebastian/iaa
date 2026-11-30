@@ -37,14 +37,20 @@ class TopicFit:
     outlier_rate: float = 0.0
 
 
-def fit_topics(texts: list[str], n_topics: int | None, settings: Settings) -> TopicFit:
+def fit_topics(
+    texts: list[str],
+    n_topics: int | None,
+    settings: Settings,
+    *,
+    min_cluster_size: int | None = None,
+) -> TopicFit:
     """Agrupa `texts` con el método de `settings.topic_model`."""
     method = settings.topic_model
     if method == "lda":
         return _fit_lda(texts, n_topics, settings.seed)
     if method == "bertopic":
         return _fit_bertopic(texts, n_topics, settings.seed, settings.embedding_model)
-    return _fit_kmeans(texts, n_topics, settings)
+    return _fit_kmeans(texts, n_topics, settings, min_cluster_size)
 
 
 def fit_presplit(
@@ -81,9 +87,13 @@ def fit_presplit(
 # --- KMeans ---------------------------------------------------------------------
 
 
-def _fit_kmeans(texts: list[str], n_topics: int | None, settings: Settings) -> TopicFit:
+def _fit_kmeans(
+    texts: list[str], n_topics: int | None, settings: Settings, min_cluster_size: int | None = None
+) -> TopicFit:
     X = embed(texts, settings.embeddings, settings.seed, settings.embedding_model)
-    labels, centroids = cluster(X, n_topics, settings.seed, max_k=MAX_AUTO_TOPICS)
+    labels, centroids = cluster(
+        X, n_topics, settings.seed, max_k=MAX_AUTO_TOPICS, min_cluster_size=min_cluster_size
+    )
     return TopicFit(labels=labels, confidence=assignment_margin(X, centroids), outlier_rate=0.0)
 
 
