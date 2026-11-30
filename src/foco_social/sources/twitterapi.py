@@ -344,7 +344,8 @@ def _to_tweet(row: dict) -> Tweet:
     author = row.get("author") or {}
     at = row["createdAt"]
     try:
-        at = datetime.fromisoformat(at)
+        iso = at[:-1] + "+00:00" if at.endswith("Z") else at
+        at = datetime.fromisoformat(iso)
     except ValueError:
         at = parsedate_to_datetime(at)
     if at.tzinfo is None:
