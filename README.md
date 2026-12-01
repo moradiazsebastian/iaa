@@ -107,6 +107,26 @@ sintético (`--topics 4 --subtopics 2`):
 El dataset sintético es chico y artificial: la comparación que importa es sobre los datos
 etiquetados reales.
 
+### BERTopic Explorer
+
+[BERTopic Explorer](https://github.com/fcalabrow/skill-bertopic), de Facundo Calabró,
+es la skill del repositorio para explorar un corpus local sin partir de una consulta.
+Puede tomar una muestra aleatoria, limpiar los tweets y guardar un resumen de los
+tópicos con ejemplos. El chat y el worker usan el flujo de monitoreo de Foco Social.
+
+La skill es un submódulo fijado a una revisión. Para probarla desde la raíz del
+repositorio, usá Python 3.11 o superior y `uv`. `uv` prepara un entorno propio con
+las dependencias del script. La primera ejecución descarga el modelo de embeddings.
+
+```bash
+git submodule update --init -- .agents/skills/bertopic-explorer
+uv run --script .agents/skills/bertopic-explorer/scripts/topic_modeling.py run --input data/sample/tweets.csv --text-col text --id-col id --sample 200 --out-dir runs/bertopic-explorer
+```
+
+El resumen queda en `runs/bertopic-explorer/topics_summary.json` y las asignaciones en
+`runs/bertopic-explorer/clusters.parquet`. Para consultar ejemplos de un tópico, usá
+el subcomando `inspect` de la skill con ese archivo.
+
 ### Fuentes de datos
 
 Todas implementan `TweetSource.search(keywords, since, until, limit)` (`src/foco_social/sources/`):

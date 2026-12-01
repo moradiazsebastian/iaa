@@ -10,6 +10,7 @@ Antes de cerrar cualquier cambio, revisá y mantené actualizados `README.md`, e
 - `web/` es Next.js con TypeScript, pnpm y assistant-ui. Leé también [web/AGENTS.md](web/AGENTS.md) y conservá las instrucciones que genera Next.js.
 - `tests/` cubre Python. `web/tests/` cubre lógica de frontend y `web/e2e/` contiene recorridos de navegador. Usá datos sintéticos y servicios simulados para las pruebas habituales.
 - `docs/` contiene el [índice técnico](docs/README.md), la [guía web](docs/web.md), la [operación de la base](docs/database.md) y el [roadmap](docs/roadmap.md).
+- `.agents/skills/bertopic-explorer` fija la contribución de Facundo Calabró para explorar corpus locales. Se inicializa por separado y se ejecuta con `uv`. Ver [BERTopic Explorer](README.md#bertopic-explorer).
 
 ## Convenciones de trabajo
 
