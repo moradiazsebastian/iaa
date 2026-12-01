@@ -13,9 +13,9 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -37,6 +37,7 @@ from foco_social.monitoring import (
     Situation,
 )
 from foco_social.monitoring_actions import AnalysisRequest
+from foco_social.monitoring_stream import stream_session
 from foco_social.runner import run_analysis
 from foco_social.schemas import KeywordPlan, Topic
 from foco_social.sources import StaticSource
@@ -408,21 +409,33 @@ def get_session(session_id: str, monitor: Monitor) -> MonitoringSession:
     return state
 
 
-@app.post("/api/sessions/{session_id}/messages")
-def send_situation(session_id: str, req: Situation, monitor: Monitor) -> MonitoringSession:
+@app.post("/api/sessions/{session_id}/messages", response_model=MonitoringSession)
+def send_situation(
+    session_id: str, req: Situation, monitor: Monitor, request: Request
+) -> MonitoringSession | StreamingResponse:
+    if "text/event-stream" in request.headers.get("accept", ""):
+        return stream_session(lambda: monitor.start_plan(session_id, req))
     return monitor.start_plan(session_id, req)
 
 
-@app.post("/api/sessions/{session_id}/decisions")
-def resolve_proposal(session_id: str, req: Decision, monitor: Monitor) -> MonitoringSession:
+@app.post("/api/sessions/{session_id}/decisions", response_model=MonitoringSession)
+def resolve_proposal(
+    session_id: str, req: Decision, monitor: Monitor, request: Request
+) -> MonitoringSession | StreamingResponse:
+    if "text/event-stream" in request.headers.get("accept", ""):
+        return stream_session(lambda: monitor.decide(session_id, req))
     try:
         return monitor.decide(session_id, req)
     except LLMConfigurationError as exc:
         raise HTTPException(503, str(exc)) from exc
 
 
-@app.post("/api/sessions/{session_id}/turns")
-def send_followup(session_id: str, req: FollowupRequest, monitor: Monitor) -> MonitoringSession:
+@app.post("/api/sessions/{session_id}/turns", response_model=MonitoringSession)
+def send_followup(
+    session_id: str, req: FollowupRequest, monitor: Monitor, request: Request
+) -> MonitoringSession | StreamingResponse:
+    if "text/event-stream" in request.headers.get("accept", ""):
+        return stream_session(lambda: monitor.followup(session_id, req))
     try:
         return monitor.followup(session_id, req)
     except LLMConfigurationError as exc:

@@ -60,6 +60,7 @@ function NewMonitoringSession() {
   const [error, setError] = useState("");
   const [resumeSession, setResumeSession] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState<string | null>(null);
+  const [streamText, setStreamText] = useState("");
   const locked = useRef(false);
   const busy = submitting || navigating;
   const canStart = Boolean(options?.llm_available && options.history_available !== false && !resumeSession);
@@ -69,11 +70,12 @@ function NewMonitoringSession() {
     locked.current = true;
     setSubmitting(true);
     setSubmitted(content);
+    setStreamText("");
     setError("");
     let session: MonitoringSession | null = null;
     try {
       session = await createSession();
-      await sendSituation(session.id, content, null);
+      await sendSituation(session.id, content, null, (text) => setStreamText((current) => current + text));
       const destination = `/monitoreo/${encodeURIComponent(session.id)}`;
       startNavigation(() => router.push(destination));
       return true;
@@ -109,6 +111,7 @@ function NewMonitoringSession() {
           <p>Contame qué pasó o qué tema querés analizar en X (Twitter). Te voy a mostrar el plan para que lo revises antes de buscar.</p>
         </header>
         {busy && submitted && <UserTurn>{submitted}</UserTurn>}
+        {busy && streamText && <FocoTurn><p className="chat-followup">{streamText}</p></FocoTurn>}
         {options?.history_available === false && <Alert message="El servidor necesita una base de datos para guardar la sesión." />}
         {options?.llm_available === false && <Alert message="Para preparar el plan, configurá un proveedor de IA en el servidor." />}
         {optionsError && <Alert message={monitoringError(optionsError)} />}
@@ -205,6 +208,7 @@ export function MonitoringWorkspace() {
   );
   const [error, setError] = useState("");
   const [pendingTurn, setPendingTurn] = useState<FollowupRequest | null>(null);
+  const [streamText, setStreamText] = useState("");
   const retry = useRef<FollowupRequest | null>(null);
   const locked = useRef(false);
 
@@ -212,6 +216,7 @@ export function MonitoringWorkspace() {
     if (locked.current) return false;
     locked.current = true;
     setAction(operation);
+    setStreamText("");
     setError("");
     try {
       await mutate(await next(), { revalidate: false });
@@ -223,7 +228,12 @@ export function MonitoringWorkspace() {
     } finally {
       locked.current = false;
       setAction(null);
+      setStreamText("");
     }
+  }
+
+  function appendText(text: string) {
+    setStreamText((current) => current + text);
   }
 
   const isLocked = action !== null || session?.status === "running" || session?.status === "planning";
@@ -236,6 +246,7 @@ export function MonitoringWorkspace() {
     if (pendingTurn && !turns.some((turn) => turn.id === `turn-user-${pendingTurn.id}`)) {
       turns.push({ kind: "message", id: `turn-user-${pendingTurn.id}`, content: pendingTurn.content });
     }
+    if (streamText) turns.push({ kind: "reply", id: "streaming-reply", content: streamText });
     return {
       turns: new Map(turns.map((turn) => [turn.id, turn])),
       messages: turns.map((turn): ThreadMessageLike => ({
@@ -244,7 +255,7 @@ export function MonitoringWorkspace() {
         content: "content" in turn ? turn.content : "",
       })),
     };
-  }, [session, pendingTurn]);
+  }, [session, pendingTurn, streamText]);
   const runtime = useExternalStoreRuntime({
     messages: timeline.messages,
     convertMessage: (message) => message,
@@ -259,7 +270,7 @@ export function MonitoringWorkspace() {
         return;
       }
       if (session.status === "draft" && session.use_llm) {
-        if (!(await update(() => sendSituation(id, text, null), "planning"))) runtime.thread.composer.setText(part.text);
+        if (!(await update(() => sendSituation(id, text, null, appendText), "planning"))) runtime.thread.composer.setText(part.text);
         return;
       }
       if (!mayFollowUp || !session.proposal) return;
@@ -273,7 +284,7 @@ export function MonitoringWorkspace() {
         };
       retry.current = request;
       setPendingTurn(request);
-      if (await update(() => sendFollowup(id, request), "replying")) retry.current = null;
+      if (await update(() => sendFollowup(id, request, appendText), "replying")) retry.current = null;
       else runtime.thread.composer.setText(part.text);
       setPendingTurn(null);
     },
@@ -317,7 +328,7 @@ export function MonitoringWorkspace() {
               const { review } = turn;
               const splitPath = review.split_topic_path;
               return <MessagePrimitive.Root className="chat-message-row"><FocoTurn>
-                <p className="chat-followup">{review.reason}</p>
+                <p className="chat-followup">{review.narration || review.reason}</p>
                 {review.trace && Boolean(review.trace_spans?.length) && (
                   <details className="monitor-review"><summary>Ver ejecución de la autorrevisión</summary>
                     <TraceTimeline summary={review.trace} spans={review.trace_spans ?? []} labels={executionLabels} />
@@ -355,9 +366,9 @@ export function MonitoringWorkspace() {
                     </>
                   ) : <div className="monitor-actions">
                     <button type="button" className="primary-button" disabled={isLocked}
-                      onClick={() => void update(() => resolveProposal(id, { action: "approve", proposal_id: proposal.id }), "running")}>Aprobar y ejecutar</button>
+                      onClick={() => void update(() => resolveProposal(id, { action: "approve", proposal_id: proposal.id }, appendText), "running")}>Aprobar y ejecutar</button>
                     <button type="button" className="secondary-button" disabled={isLocked}
-                      onClick={() => void update(() => resolveProposal(id, { action: "reject", proposal_id: proposal.id }), "saving")}>Rechazar</button>
+                      onClick={() => void update(() => resolveProposal(id, { action: "reject", proposal_id: proposal.id }, appendText), "saving")}>Rechazar</button>
                   </div>}
                 </section>
               </FocoTurn></MessagePrimitive.Root>;
@@ -366,7 +377,7 @@ export function MonitoringWorkspace() {
             const widget = (
               <MonitoringProposal proposal={turn.proposal} pending={pending} busy={isLocked}
                 onDecision={(decision) => update(
-                  () => resolveProposal(id, decision), decision.action === "approve" ? "running" : "saving",
+                  () => resolveProposal(id, decision, appendText), decision.action === "approve" ? "running" : "saving",
                 )}
               />
             );
@@ -376,6 +387,9 @@ export function MonitoringWorkspace() {
                   <summary>{turn.replaced ? "Plan reemplazado" : "Ver plan anterior"} · {turn.proposal.scope.theme}</summary>
                   {widget}
                 </details>}
+                {turn.proposal.id === session.initial_plan_id && session.initial_narration && (
+                  <p className="chat-followup">{session.initial_narration}</p>
+                )}
               </FocoTurn></MessagePrimitive.Root>
             );
           }}</ThreadPrimitive.Messages>
@@ -389,7 +403,7 @@ export function MonitoringWorkspace() {
       )}
       <div className="chat-compose-dock">
         <div className="chat-progress-message" role="status" aria-live="polite" aria-atomic="true">
-          {statusBusy && statusLabel && <FocoTurn>
+          {statusBusy && statusLabel && !streamText && <FocoTurn>
             <span className="monitor-status">
               <span className="monitor-status-spinner" aria-hidden="true" />
               {statusLabel}

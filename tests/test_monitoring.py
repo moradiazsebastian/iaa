@@ -37,6 +37,86 @@ def pilot(client, *, keywords=None):
     return response.json()
 
 
+def test_chat_stream_persists_only_the_completed_reply(client, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-stream")
+    calls = []
+
+    class Narrator:
+        def __init__(self, settings):
+            pass
+
+        def structured(self, schema, system, user, *, task):
+            return schema(
+                action="reply",
+                reply="Encontré una reacción.",
+                since=None,
+                until=None,
+                keywords=None,
+                live_clauses=None,
+            )
+
+        def stream_text(self, system, answer, emit, *, task):
+            calls.append(answer)
+            emit("Encontré ")
+            emit("una reacción.")
+            return answer
+
+    monkeypatch.setattr(monitoring, "LLM", Narrator)
+    session = client.post("/api/sessions", json={"use_llm": True}).json()
+    path = f"/api/sessions/{session['id']}"
+    plan = client.post(
+        f"{path}/messages", json={"content": "Debate", "keywords": ["debate"]}
+    ).json()
+    body = {
+        "id": str(uuid4()),
+        "proposal_id": plan["proposal"]["id"],
+        "content": "¿Qué encontraste?",
+    }
+    headers = {"Accept": "text/event-stream"}
+    response = client.post(f"{path}/turns", headers=headers, json=body)
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.text.count("event: text_delta") == 2
+    assert (
+        response.text.index("Encontré ")
+        < response.text.index("una reacción.")
+        < response.text.index("event: final")
+    )
+    saved = client.get(path).json()
+    assert saved["turns"][-1]["reply"] == "Encontré una reacción."
+    assert saved["status"] == "awaiting_approval" and saved["decisions"] == []
+    assert "text_delta" not in client.post(f"{path}/turns", headers=headers, json=body).text
+    assert calls == ["Encontré una reacción."]
+
+
+def test_stream_yields_text_before_operation_finishes():
+    import asyncio
+
+    from pydantic import BaseModel
+
+    from foco_social.monitoring_stream import stream_session, text_emitter
+
+    done = Event()
+
+    class Result(BaseModel):
+        id: str = "persisted"
+
+    def operation():
+        text_emitter()("Primer fragmento")
+        assert done.wait(5)
+        return Result()
+
+    async def read():
+        iterator = stream_session(operation).body_iterator
+        assert (await anext(iterator)).startswith(":")
+        assert "Primer fragmento" in await asyncio.wait_for(anext(iterator), 3)
+        done.set()
+        assert "event: final" in await asyncio.wait_for(anext(iterator), 3)
+        await iterator.aclose()
+
+    asyncio.run(read())
+
+
 def decide(client, state, action, **fields):
     return client.post(
         f"/api/sessions/{state['id']}/decisions",

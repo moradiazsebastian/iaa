@@ -154,7 +154,7 @@ pedir por texto. Ver [guía del chat](web.md#sesiones-de-monitoreo).
 | 5.4 | **Valoración por tópico** (👍/👎 y comentario), guardada en una tabla `feedback`. Es el KPI de precisión del PR/FAQ. |
 | 5.5 | **Respaldo en tiempo de ejecución.** Si Decisions falla, el lote usa reglas locales. Queda evaluar el modelo estructurado como alternativa intermedia cuando alcance el presupuesto. |
 | 5.6 ◐ | **Contexto para la primera consulta.** El chat explora una página en X ante un evento reciente con una entidad identificable, dentro del presupuesto de la sesión. Queda medir el aporte sobre eventos etiquetados. |
-| 5.7 | **Streaming del texto del agente.** Agregar un flujo SSE para respuestas conversacionales y luego extenderlo a la explicación de propuestas. Validar y guardar cada propuesta antes de exponer sus controles. Verificar reconexión, deduplicación y streaming real a través de Vercel. |
+| 5.7 ◐ | **Streaming del texto del agente.** SSE transmite respuestas conversacionales, la explicación del primer plan y la autorrevisión cuando hay margen sin un tope explícito de costo. Los controles aparecen con el estado persistido. Queda verificar la entrega progresiva a través de Vercel. |
 
 **Terminado cuando:** un analista ajusta las keywords antes de buscar, conversa sobre el
 resultado, une dos tópicos desde el chat y deja su valoración, y todo queda en la traza y en

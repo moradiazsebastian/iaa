@@ -243,6 +243,44 @@ class LLM:
                 path.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
             return result
 
+    def stream_text(self, system: str, user: str, emit, *, task: str) -> str:
+        route = resolve_route(self.settings, task)
+        tracer = get_tracer()
+        with tracer.span(
+            f"llm.{task}.narration", "llm", task=task, provider=route.provider, model=route.model
+        ) as span:
+            self.calls += 1
+            model = self._model_for(route, task)
+            options = {
+                "openai": {"max_completion_tokens": 512, "stream_usage": True},
+                "groq": {"max_completion_tokens": 1024},
+                "anthropic": {"max_tokens": 512},
+                "google_genai": {"max_output_tokens": 512},
+                "ollama": {"num_predict": 512},
+            }
+            parts = []
+            usage = {"input_tokens": 0, "output_tokens": 0}
+            try:
+                for chunk in model.stream(
+                    [("system", system), ("human", user)], **options[route.provider]
+                ):
+                    for key in usage:
+                        usage[key] += (chunk.usage_metadata or {}).get(key, 0)
+                    for block in chunk.content_blocks:
+                        if block["type"] == "text" and (text := block.get("text")):
+                            parts.append(text)
+                            emit(text)
+            finally:
+                if any(usage.values()):
+                    tracer.record_usage(
+                        span,
+                        route.provider,
+                        route.model,
+                        usage["input_tokens"],
+                        usage["output_tokens"],
+                    )
+            return "".join(parts).strip()
+
     @staticmethod
     def _invoke(runnable, messages):
         """Llama al modelo. Si el proveedor rechaza la respuesta por no cumplir el esquema

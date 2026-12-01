@@ -195,6 +195,7 @@ falla, el resultado señala la falla de la descarga. La clasificación prioriza 
 configurado, después un modelo con salida estructurada y luego reglas locales al armar el plan.
 Ante un evento reciente identificable, el primer plan puede usar una muestra de una página
 de X como contexto. La descarga del plan se aprueba en el chat.
+El texto del agente puede llegar en fragmentos mientras se redacta la respuesta.
 
 La web usa Next.js con assistant-ui, la API usa FastAPI y el historial se guarda en Supabase en
 producción. Para ejecutar la app completa en local, prepará Python, Node.js 22 y pnpm, configurá

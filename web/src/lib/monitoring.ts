@@ -1,4 +1,4 @@
-import { requestJson } from "@/lib/api";
+import { ApiError, requestJson, requestSessionStream } from "@/lib/api";
 import type { Topic, TraceSpan, TraceSummary, TweetAssignment } from "@/lib/types";
 
 export type Classifier = "local" | "structured" | "decisions";
@@ -164,12 +164,14 @@ export interface MonitoringSession {
   status: "draft" | "planning" | "awaiting_approval" | "running" | "completed" | "rejected" | "failed";
   execution_step?: ExecutionStep | null;
   messages: { content: string; keywords: string[] | null }[];
+  initial_narration?: string | null;
+  initial_plan_id?: string | null;
   proposal: PilotProposal | null;
   decisions: RecordedDecision[];
   result: PilotResult | null;
   error: string | null;
   review?: {
-    reason: string; next_scope: PilotScope | null; split_topic_path?: string | null;
+    reason: string; narration?: string | null; next_scope: PilotScope | null; split_topic_path?: string | null;
     trace?: Omit<TraceSummary, "errors"> | null; trace_spans?: TraceSpan[];
   } | null;
   previous_pilots?: { proposal: PilotProposal; result: PilotResult; review?: MonitoringSession["review"] }[];
@@ -208,25 +210,37 @@ export function createSession() {
   });
 }
 
-export function sendSituation(id: string, content: string, keywords: string[] | null) {
-  return requestJson<MonitoringSession>(`${sessionPath(id)}/messages`, {
-    method: "POST",
-    body: JSON.stringify({ content, keywords, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
-  });
+async function streamOperation(
+  id: string, route: string, payload: unknown,
+  onText: (text: string) => void, recover: (session: MonitoringSession) => boolean,
+) {
+  const path = sessionPath(id);
+  const reload = () => requestJson<MonitoringSession>(path);
+  try {
+    return await requestSessionStream(`${path}/${route}`, payload, reload, onText);
+  } catch (err) {
+    if (err instanceof ApiError && err.status !== 409) throw err;
+    const fresh = await reload().catch(() => undefined);
+    if (fresh && recover(fresh)) return fresh;
+    throw err;
+  }
 }
 
-export function resolveProposal(id: string, decision: Decision) {
-  return requestJson<MonitoringSession>(`${sessionPath(id)}/decisions`, {
-    method: "POST",
-    body: JSON.stringify(decision),
-  });
+export function sendSituation(id: string, content: string, keywords: string[] | null, onText: (text: string) => void) {
+  return streamOperation(id, "messages", {
+    content, keywords, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  }, onText, (session) => session.messages[0]?.content === content);
 }
 
-export function sendFollowup(id: string, request: FollowupRequest) {
-  return requestJson<MonitoringSession>(`${sessionPath(id)}/turns`, {
-    method: "POST",
-    body: JSON.stringify(request),
-  });
+export function resolveProposal(id: string, decision: Decision, onText: (text: string) => void) {
+  return streamOperation(id, "decisions", decision, onText, (session) =>
+    decision.action === "approve" && session.decisions.some(({ decision: saved }) =>
+      saved.proposal_id === decision.proposal_id && saved.action === "approve"));
+}
+
+export function sendFollowup(id: string, request: FollowupRequest, onText: (text: string) => void) {
+  return streamOperation(id, "turns", request, onText, (session) =>
+    Boolean(session.turns?.some((turn) => turn.request.id === request.id && turn.request.content === request.content)));
 }
 
 export function proposeAnalysis(id: string, request: AnalysisRequest) {

@@ -178,6 +178,14 @@ Si la revisión propone otra búsqueda, escribí «Prepará la búsqueda sugerid
 con tus palabras en una sesión con IA. El agente muestra el nuevo plan y explica cómo
 seguir. Cada descarga requiere aprobar la propuesta correspondiente.
 
+El chat pide `Accept: text/event-stream` al enviar mensajes, turnos y decisiones.
+SSE entrega fragmentos de texto visible (`text_delta`), la confirmación de guardado
+(`final`) o un error de la operación (`error`). Después del cierre, la interfaz
+recupera el estado de la sesión. Los clientes JSON pueden seguir usando los mismos
+endpoints. Si se corta la conexión, la interfaz consulta la sesión y conserva el ID
+del turno para un eventual reintento. Cuando hay un tope explícito de gasto, el chat
+usa el texto validado que ya produjo el orquestador, sin otra llamada de narración.
+
 La espera de aprobación se guarda como estado en la base y no mantiene una petición
 abierta. La aprobación reclama la propuesta de forma atómica antes de lanzar el grafo
 actual. Repetir una aprobación devuelve el estado guardado. La ejecución del piloto

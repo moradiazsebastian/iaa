@@ -43,6 +43,7 @@ from foco_social.monitoring_actions import (
     SplitTopicRequest,
 )
 from foco_social.monitoring_exploration import InitialExploration, exploration_clause, explore_x
+from foco_social.monitoring_stream import text_emitter
 from foco_social.monitoring_summary import MonitoringSummary, RoundEvidence, summarize_session
 from foco_social.monitoring_topics import eligible_topics, split_monitoring_topic
 from foco_social.observability import MemorySink, Tracer, use_tracer
@@ -391,6 +392,7 @@ class PilotResult(BaseModel):
 
 
 class SearchReview(BaseModel):
+    narration: str | None = None
     reason: str
     next_scope: PilotScope | None = None
     trace: dict | None = None
@@ -422,6 +424,8 @@ class MonitoringSession(BaseModel):
     status: Status = "draft"
     execution_step: ExecutionStep | None = None
     initial_exploration: InitialExploration | None = None
+    initial_narration: str | None = None
+    initial_plan_id: str | None = None
     messages: list[Situation] = Field(default_factory=list)
     proposal: Proposal | None = None
     decisions: list[RecordedDecision] = Field(default_factory=list)
@@ -615,6 +619,8 @@ class MonitoringService:
                 revision = self.store.save(state, revision)
             scope, reason = self._plan(state, message)
             state.proposal = self._proposal(state, scope, reason, select_classifier=True)
+            state.initial_narration = self._narrate(state, reason)
+            state.initial_plan_id = state.proposal.id
             state.status = "awaiting_approval"
         except SessionConflict as exc:
             state.status = "failed"
@@ -787,6 +793,8 @@ class MonitoringService:
                 state.status = previous_status
                 try:
                     intent = self._followup_intent(state, proposal, request)
+                    if intent.action == "reply" and not intent.has_scope_changes():
+                        intent.reply = self._narrate(state, intent.reply) or intent.reply
                 except Exception:
                     self.store.save(state, revision)
                     raise
@@ -877,6 +885,32 @@ class MonitoringService:
             state.status = "awaiting_approval"
         self.store.save(state, revision)
         return state
+
+    def _narrate(self, state: MonitoringSession, answer: str) -> str | None:
+        emit = text_emitter()
+        if (
+            not emit
+            or not answer.strip()
+            or not state.use_llm
+            or self._remaining_cost(state) is not None
+        ):
+            return None
+        try:
+            with self._meter_orchestration(state, "narration", None):
+                return (
+                    LLM(self._run_settings(state)).stream_text(
+                        "Expresá esta respuesta ya validada en español claro y breve. Conservá los "
+                        "hechos, cifras, límites y próximos pasos. No agregues acciones ni datos. "
+                        "Devolvé solo el texto para mostrarle al usuario.",
+                        answer,
+                        emit,
+                        task="orchestrate",
+                    )
+                    or None
+                )
+        except Exception as exc:  # noqa: BLE001 — conservar la respuesta validada si falla el streaming.
+            log.info("No se pudo transmitir el texto del agente (%s)", type(exc).__name__)
+            return None
 
     def _next_search_from_turn(
         self, state: MonitoringSession, revision: int, turn: ConversationTurn
@@ -1119,6 +1153,7 @@ class MonitoringService:
             review = SearchReview(
                 reason=intent.reason, next_scope=scope, split_topic_path=split_path
             )
+            review.narration = self._narrate(state, review.reason)
         except Exception as exc:  # noqa: BLE001 — los errores de SDK externos conservan el resultado.
             log.info("La autorrevisión usó el respaldo (%s)", type(exc).__name__)
             status = "degraded"

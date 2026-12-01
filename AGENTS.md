@@ -35,6 +35,6 @@ Antes de cerrar cualquier cambio, revisá y mantené actualizados `README.md`, e
 - Mejorar la validación del análisis con datos etiquetados y comparar precisión, latencia y costo por proveedor y etapa.
 - Revisar la caída durante la ejecución de Decisions a modelo estructurado antes de usar reglas locales, cuando alcance el presupuesto.
 - Incorporar trabajos en segundo plano para corridas largas y BERTopic en la web.
-- Medir cuánto aporta la exploración inicial a las consultas y sumar streaming al texto del agente. Ver pasos 5.6 y 5.7 del roadmap.
+- Medir cuánto aporta la exploración inicial y verificar el streaming del chat a través de Vercel. Ver pasos 5.6 y 5.7 del roadmap.
 - Ampliar las acciones de tópicos con renombrado, unión y valoración, manteniendo versiones y aprobaciones.
 - Definir cuotas por usuario y retención de datos y trazas. Ver el [roadmap](docs/roadmap.md) para el detalle.

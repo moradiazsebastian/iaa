@@ -1,4 +1,5 @@
 import { getBrowserSupabase } from "@/lib/supabase/client";
+import { readEvents } from "@/lib/event-stream";
 import type {
   AnalysisOptions,
   AnalysisRequest,
@@ -30,8 +31,8 @@ async function authHeaders(): Promise<Record<string, string>> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-export async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${apiBaseUrl}${path}`, {
+async function apiFetch(path: string, init?: RequestInit) {
+  return fetch(`${apiBaseUrl}${path}`, {
     ...init,
     cache: "no-store",
     headers: {
@@ -41,7 +42,9 @@ export async function requestJson<T>(path: string, init?: RequestInit): Promise<
       ...init?.headers,
     },
   });
+}
 
+async function responseJson<T>(response: Response): Promise<T> {
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const detail =
@@ -52,6 +55,31 @@ export async function requestJson<T>(path: string, init?: RequestInit): Promise<
   }
 
   return payload as T;
+}
+
+export async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  return responseJson<T>(await apiFetch(path, init));
+}
+
+export async function requestSessionStream<T>(
+  path: string, payload: unknown, reload: () => Promise<T>, onText: (text: string) => void,
+): Promise<T> {
+  const response = await apiFetch(path, {
+    method: "POST", body: JSON.stringify(payload), headers: { Accept: "text/event-stream" },
+  });
+  if (!response.ok || !response.headers.get("content-type")?.includes("text/event-stream")) {
+    return responseJson<T>(response);
+  }
+  if (!response.body) throw new Error("Se interrumpió el flujo.");
+  for await (const event of readEvents(response.body)) {
+    if (event.name === "text_delta" && typeof event.data === "string") onText(event.data);
+    if (event.name === "final") return reload();
+    if (event.name === "error") {
+      const error = event.data as { detail: string; status: number };
+      throw new ApiError(error.detail, error.status);
+    }
+  }
+  throw new Error("Se interrumpió el flujo.");
 }
 
 export const fetchAnalysisOptions = (path: string) => requestJson<AnalysisOptions>(path);
