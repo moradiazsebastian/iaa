@@ -514,6 +514,11 @@ def get_session(session_id: str, monitor: Monitor) -> MonitoringSession:
     return state
 
 
+@app.post("/api/sessions/{session_id}/resume-grouping", response_model=MonitoringSession)
+def resume_grouping(session_id: str, monitor: Monitor) -> MonitoringSession:
+    return monitor.resume_grouping(session_id)
+
+
 @app.post("/api/sessions/{session_id}/messages", response_model=MonitoringSession)
 def send_situation(
     session_id: str, req: Situation, monitor: Monitor, request: Request

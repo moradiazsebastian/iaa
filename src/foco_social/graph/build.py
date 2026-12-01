@@ -22,6 +22,7 @@ from foco_social.graph.state import AgentState
 from foco_social.llm import LLM
 from foco_social.observability import get_tracer
 from foco_social.sources import TweetSource
+from foco_social.topic_models import TopicFit
 
 
 def _route(state: AgentState) -> str:
@@ -71,8 +72,10 @@ def describe_update(state: AgentState, update: dict) -> dict[str, Any]:
     return changes
 
 
-def build_graph(source: TweetSource, llm: LLM, settings: Settings):
-    nodes = Nodes(source, llm, settings)
+def build_graph(
+    source: TweetSource, llm: LLM, settings: Settings, prepared_fit: TopicFit | None = None
+):
+    nodes = Nodes(source, llm, settings, prepared_fit=prepared_fit)
     graph = StateGraph(AgentState)
     graph.add_node("plan_queries", traced("plan_queries", nodes.plan_queries))
     graph.add_node("retrieve", traced("retrieve", nodes.retrieve))

@@ -201,6 +201,7 @@ Con los resultados guardados, podés pedir cifras de una ronda, comparar dos ron
 ejemplos de un tópico desde el chat.
 El chat prefiere BERTopic para agrupar. Lo ejecuta en un worker compatible o en la API local
 si tiene las dependencias. El plan muestra KMeans cuando BERTopic no está disponible.
+Con worker, la API descarga, clasifica, nombra y revisa. El worker agrupa el corpus guardado.
 El texto del agente puede llegar en fragmentos. La explicación del primer plan refleja la propuesta
 validada y aparece antes de los controles de aprobación. Los tópicos nuevos se nombran en español.
 Análisis rápido admite corridas en segundo plano y BERTopic cuando un worker está

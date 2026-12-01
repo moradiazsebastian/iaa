@@ -5,14 +5,17 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from foco_social import analysis_tools, api, monitoring
+from foco_social import analysis_tools, api, monitoring, monitoring_worker
 from foco_social import worker as analysis_worker
 from foco_social.db import RunStore, get_engine
 from foco_social.db import store as run_store
 from foco_social.db.migrate import upgrade
+from foco_social.topic_models import TopicFit
 
 
 @pytest.fixture
@@ -76,7 +79,12 @@ def test_approved_chat_search_runs_bertopic_once_on_the_worker(queue, monkeypatc
         calls.append(settings.topic_model)
         return fit(texts, count, settings.model_copy(update={"topic_model": "kmeans"}))
 
-    monkeypatch.setattr(analysis_tools, "fit_topics", group)
+    monkeypatch.setattr(monitoring_worker, "fit_topics", group)
+
+    def unexpected_fit(*args, **kwargs):
+        pytest.fail("La API no debe volver a agrupar el corpus.")
+
+    monkeypatch.setattr(analysis_tools, "fit_topics", unexpected_fit)
     session = client.post("/api/sessions", json={"use_llm": False}).json()
     path = f"/api/sessions/{session['id']}"
     prepared = client.post(
@@ -88,7 +96,7 @@ def test_approved_chat_search_runs_bertopic_once_on_the_worker(queue, monkeypatc
     assert analysis_worker.claim_monitoring_job(runs.engine, "first", [capability]) is None
     approval = {"proposal_id": proposal["id"], "action": "approve"}
     queued = client.post(f"{path}/decisions", json=approval).json()
-    assert queued["status"] == "running" and queued["execution_step"] == "queued"
+    assert queued["status"] == "running" and queued["execution_step"] == "queued_grouping"
     assert "worker_job" not in queued and calls == []
     assert client.post(f"{path}/decisions", json=approval).json() == queued
     job = analysis_worker.claim_monitoring_job(runs.engine, "first", [capability])
@@ -98,11 +106,22 @@ def test_approved_chat_search_runs_bertopic_once_on_the_worker(queue, monkeypatc
     analysis_worker.execute_session_job(settings.database_url, "second", job)
     assert calls == []
     analysis_worker.execute_session_job(settings.database_url, "first", job)
+    store = monitoring.SessionStore(runs.engine, None)
+    stored, revision = store.load(session["id"])
+    stored.worker_job.deadline = datetime.now(timezone.utc) - timedelta(seconds=1)
+    store.save(stored, revision)
+    grouped = client.get(path).json()
+    assert grouped["execution_step"] == "grouped" and grouped["result"] is None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(
+            pool.map(lambda _: client.post(f"{path}/resume-grouping").raise_for_status(), range(2))
+        )
     done = client.get(path).json()
     assert done["status"] == "completed"
     assert done["result"]["topics"]
     assert calls == ["bertopic"]
     assert len(done["decisions"]) == 1
+    assert client.post(f"{path}/resume-grouping").json() == done
 
     action = client.post(
         f"{path}/analysis-actions", json={"kind": "reclassify", "classification": "local"}
@@ -110,14 +129,78 @@ def test_approved_chat_search_runs_bertopic_once_on_the_worker(queue, monkeypatc
     queued_again = client.post(
         f"{path}/decisions", json={"proposal_id": action["id"], "action": "approve"}
     ).json()
-    assert queued_again["execution_step"] == "queued"
+    assert queued_again["execution_step"] == "queued_grouping"
     job = analysis_worker.claim_monitoring_job(runs.engine, "first", [capability])
     analysis_worker.execute_session_job(settings.database_url, "first", job)
-    revised = client.get(path).json()
+    assert client.get(path).json()["result"]["topic_version_id"] is None
+    revised = client.post(f"{path}/resume-grouping").json()
     assert revised["result"]["topic_version_id"] == action["id"]
     assert revised["result"]["topic_versions"][0]["id"] == proposal["id"]
     assert revised["pending_analysis"] is None
     assert calls == ["bertopic", "bertopic"]
+
+
+def test_worker_groups_a_live_corpus_without_a_twitterapi_key(queue, monkeypatch):
+    client, runs = queue
+    capability = monitoring.MONITORING_BERTOPIC
+    runs.heartbeat("ready", [capability])
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "test-api-only")
+    session = client.post("/api/sessions", json={"use_llm": False, "source": "twitterapi"}).json()
+    path = f"/api/sessions/{session['id']}"
+    proposal = client.post(
+        f"{path}/messages",
+        json={"id": str(uuid4()), "content": "Debate", "keywords": ["debate"]},
+    ).json()["proposal"]
+    assert proposal["topic_backend"] == "bertopic_worker"
+    downloads = []
+    fitted = []
+
+    def download(_, url, **kwargs):
+        downloads.append(url)
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json={
+                "tweets": [
+                    {
+                        "id": str(i),
+                        "createdAt": proposal["scope"]["since"],
+                        "text": f"Debate sobre {'trenes' if i < 8 else 'escuelas'} número {i}",
+                    }
+                    for i in range(16)
+                ],
+                "has_next_page": False,
+                "next_cursor": "",
+            },
+        )
+
+    def group(texts, count, settings):
+        assert settings.twitterapi_io_api_key is None
+        assert settings.llm_provider == "none"
+        assert settings.topic_model == "bertopic"
+        fitted.append(texts)
+        return TopicFit(labels=np.repeat([0, 1], 8), confidence=np.ones(16))
+
+    monkeypatch.setattr(httpx.Client, "get", download)
+    monkeypatch.setattr(monitoring_worker, "fit_topics", group)
+    assert downloads == []
+    assert client.post(f"{path}/resume-grouping").json()["status"] == "awaiting_approval"
+    approved = client.post(
+        f"{path}/decisions", json={"proposal_id": proposal["id"], "action": "approve"}
+    ).json()
+    assert approved["execution_step"] == "queued_grouping" and len(downloads) == 1
+    monkeypatch.delenv("TWITTERAPI_IO_API_KEY")
+    job = analysis_worker.claim_monitoring_job(runs.engine, "worker", [capability])
+    analysis_worker.execute_session_job(api._settings().database_url, "worker", job)
+    assert len(fitted) == 1 and len(fitted[0]) == 16
+    assert client.get(path).json()["execution_step"] == "grouped"
+    done = client.post(f"{path}/resume-grouping").json()
+    assert done["status"] == "completed" and len(downloads) == 1
+    assert len(done["result"]["topics"]) == 2
+    assert done["result"]["live_coverage"]["requests"] == 1
+    assert len(done["result"]["tweet_reviews"]) == 16
+    names = [span["name"] for span in done["result"]["trace_spans"]]
+    assert names.count("fit.bertopic") == 1 and names.count("review_tweets") == 1
 
 
 @pytest.mark.parametrize("installed, method", [(True, "bertopic"), (False, "kmeans")])

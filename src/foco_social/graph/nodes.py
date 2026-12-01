@@ -19,6 +19,7 @@ from foco_social.observability import BudgetExceeded, get_tracer
 from foco_social.schemas import KeywordPlan, SearchPlan
 from foco_social.sources import TweetSource
 from foco_social.sources.static import normalize
+from foco_social.topic_models import TopicFit
 
 log = logging.getLogger(__name__)
 
@@ -172,10 +173,12 @@ class Nodes:
         samples_per_cluster: int = 8,
         ambiguous_quantile: float = 0.15,
         assign_batch_size: int = 40,
+        prepared_fit: TopicFit | None = None,
     ):
         self.source = source
         self.llm = llm
         self.settings = settings
+        self.prepared_fit = prepared_fit
         self.clusterer = TopicClusterer(
             llm,
             settings,
@@ -239,6 +242,7 @@ class Nodes:
             level=level,
             total_tweets=len(state["tweets"]),
             presplit=state.get("presplit"),
+            prepared_fit=self.prepared_fit if level == 1 else None,
         )
         if split is None:
             return {"queue": rest}
