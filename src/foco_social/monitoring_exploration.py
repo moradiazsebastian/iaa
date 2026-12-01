@@ -38,7 +38,7 @@ def exploration_clause(content: str) -> SearchClause | None:
     text = re.sub(r"https?://\S+|\S+@\S+\.\S+", " ", text)
     for match in _ENTITY.finditer(text):
         terms = match[0].replace("-", " ").split()
-        if all(term.upper() not in {"OR", "AND", "NOT"} for term in terms):
+        if all(len(term) <= 30 and term.upper() not in {"OR", "AND", "NOT"} for term in terms):
             return SearchClause(mode="all", terms=terms)
     return None
 

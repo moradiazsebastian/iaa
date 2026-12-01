@@ -219,7 +219,9 @@ export function MonitoringWorkspace() {
     setStreamText("");
     setError("");
     try {
-      await mutate(await next(), { revalidate: false });
+      const saved = await next();
+      setStreamText("");
+      await mutate(saved, { revalidate: false });
       return true;
     } catch (err) {
       setError(monitoringError(err));
@@ -246,7 +248,11 @@ export function MonitoringWorkspace() {
     if (pendingTurn && !turns.some((turn) => turn.id === `turn-user-${pendingTurn.id}`)) {
       turns.push({ kind: "message", id: `turn-user-${pendingTurn.id}`, content: pendingTurn.content });
     }
-    if (streamText) turns.push({ kind: "reply", id: "streaming-reply", content: streamText });
+    const replyId = pendingTurn ? `turn-reply-${pendingTurn.id}` : "streaming-reply";
+    const committed = turns.some((turn) => turn.id === replyId)
+      || (action === "planning" && session?.initial_narration === streamText.trim())
+      || (session?.status === "completed" && session.review?.narration === streamText.trim());
+    if (streamText && !committed) turns.push({ kind: "reply", id: replyId, content: streamText });
     return {
       turns: new Map(turns.map((turn) => [turn.id, turn])),
       messages: turns.map((turn): ThreadMessageLike => ({
@@ -255,7 +261,7 @@ export function MonitoringWorkspace() {
         content: "content" in turn ? turn.content : "",
       })),
     };
-  }, [session, pendingTurn, streamText]);
+  }, [session, pendingTurn, streamText, action]);
   const runtime = useExternalStoreRuntime({
     messages: timeline.messages,
     convertMessage: (message) => message,

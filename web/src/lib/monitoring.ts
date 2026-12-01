@@ -219,7 +219,7 @@ async function streamOperation(
   try {
     return await requestSessionStream(`${path}/${route}`, payload, reload, onText);
   } catch (err) {
-    if (err instanceof ApiError && err.status !== 409) throw err;
+    if (err instanceof ApiError && err.status !== 409 && err.status < 500) throw err;
     const fresh = await reload().catch(() => undefined);
     if (fresh && recover(fresh)) return fresh;
     throw err;

@@ -117,6 +117,37 @@ def test_stream_yields_text_before_operation_finishes():
     asyncio.run(read())
 
 
+@pytest.mark.parametrize("budget", [None, 0.02])
+def test_the_plan_counts_optional_streamed_review_before_approval(client, monkeypatch, budget):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-stream")
+
+    class Narrator:
+        def __init__(self, settings):
+            pass
+
+        def stream_text(self, system, answer, emit, *, task):
+            emit(answer)
+            return answer
+
+    monkeypatch.setattr(monitoring, "LLM", Narrator)
+    message = {"content": "Debate", "keywords": ["debate"]}
+
+    def prepare(headers=None):
+        initial = client.post("/api/sessions", json={"max_cost_usd": budget}).json()
+        path = f"/api/sessions/{initial['id']}"
+        response = client.post(f"{path}/messages", json=message, headers=headers)
+        assert response.is_success
+        return client.get(path).json()
+
+    baseline = prepare()
+    streamed = prepare({"Accept": "text/event-stream"})
+    extra = int(budget is None)
+    assert streamed["proposal"]["max_llm_calls"] == baseline["proposal"]["max_llm_calls"] + extra
+    assert bool(streamed["initial_narration"]) == bool(extra)
+    assert streamed["status"] == "awaiting_approval" and streamed["decisions"] == []
+
+
 def decide(client, state, action, **fields):
     return client.post(
         f"/api/sessions/{state['id']}/decisions",

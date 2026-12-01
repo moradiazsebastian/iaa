@@ -19,6 +19,7 @@ export async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenera
       if (done) return;
     }
   } finally {
-    try { await reader.cancel(); } finally { reader.releaseLock(); }
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
   }
 }

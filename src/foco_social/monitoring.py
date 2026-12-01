@@ -426,6 +426,7 @@ class MonitoringSession(BaseModel):
     initial_exploration: InitialExploration | None = None
     initial_narration: str | None = None
     initial_plan_id: str | None = None
+    stream_review: bool = False
     messages: list[Situation] = Field(default_factory=list)
     proposal: Proposal | None = None
     decisions: list[RecordedDecision] = Field(default_factory=list)
@@ -592,6 +593,9 @@ class MonitoringService:
         if message.source == "twitterapi" and not self.settings.twitterapi_io_api_key:
             raise SessionConflict("Configurá TWITTERAPI_IO_API_KEY para buscar en vivo.")
         state.messages.append(message)
+        state.stream_review = (
+            state.use_llm and text_emitter() is not None and self._remaining_cost(state) is None
+        )
         state.status = "planning"
         state.execution_step = "preparing_search"
         revision = self.store.save(state, revision)
@@ -709,7 +713,7 @@ class MonitoringService:
             calls.update(
                 label_topics=1,
                 reassign=ceil(min(messages, settings.max_llm_reassign) / 40),
-                orchestrate=1,
+                orchestrate=1 + int(state.stream_review and self._remaining_cost(state) is None),
             )
         limit = self._remaining_cost(state) if calls else 0
         if calls and limit == 0 and state.max_cost_usd is not None:
@@ -1153,7 +1157,8 @@ class MonitoringService:
             review = SearchReview(
                 reason=intent.reason, next_scope=scope, split_topic_path=split_path
             )
-            review.narration = self._narrate(state, review.reason)
+            if state.stream_review:
+                review.narration = self._narrate(state, review.reason)
         except Exception as exc:  # noqa: BLE001 — los errores de SDK externos conservan el resultado.
             log.info("La autorrevisión usó el respaldo (%s)", type(exc).__name__)
             status = "degraded"
@@ -1462,6 +1467,7 @@ class MonitoringService:
                 2
                 + ceil(min(scope.max_tweets, settings.max_llm_reassign) / 40)
                 + classification_calls
+                + int(state.stream_review and self._remaining_cost(state) is None)
                 if models
                 else 0
             ),
