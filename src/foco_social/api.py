@@ -13,16 +13,17 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from foco_social import __version__
 from foco_social.auth import User, current_user
 from foco_social.config import Settings, available_models, get_settings
 from foco_social.db import DatabaseSink, RunStore, get_engine
+from foco_social.db.store import ACTIVE_RUN_STATUSES
 from foco_social.evaluation.metrics import evaluate
 from foco_social.llm import LLMConfigurationError, validate_analysis_llm
 from foco_social.monitoring import (
@@ -80,6 +81,7 @@ class RunRequest(BaseModel):
         None, description="Uno de `llm_models` de /api/options; None = el modelo por defecto"
     )
     evaluate: bool = Field(True, description="Comparar contra etiquetas manuales, si hay")
+    background: bool = False
     run_id: str | None = Field(
         None,
         pattern=r"^[A-Za-z0-9_-]{8,64}$",
@@ -110,6 +112,11 @@ class RunResponse(BaseModel):
     metrics: dict | None = Field(description="ARI / NMI / matched_accuracy, si hay etiquetas")
 
 
+class QueuedRun(BaseModel):
+    run_id: str
+    status: str
+
+
 class ModelOption(BaseModel):
     id: str
     label: str
@@ -126,6 +133,7 @@ class Options(BaseModel):
     history_available: bool = Field(description="Hay base de datos: se guarda el historial")
     auth_required: bool = Field(description="La API pide login (Supabase con Google)")
     live_search_available: bool = False
+    background_methods: list[str] = Field(default_factory=list)
 
 
 class RunSummary(BaseModel):
@@ -140,6 +148,7 @@ class RunSummary(BaseModel):
     finished_at: str | None
     n_tweets: int | None
     cost_usd: float | None
+    background: bool = False
 
 
 class RunList(BaseModel):
@@ -194,7 +203,12 @@ def health() -> dict:
 def options() -> Options:
     """Qué puede elegir la interfaz: métodos instalados y si hay un LLM configurado."""
     settings = _settings()
-    methods = ["kmeans", "lda"] + (["bertopic"] if find_spec("bertopic") else [])
+    store = _store(settings)
+    background = store.worker_methods() if settings.analysis_worker_enabled and store else set()
+    bertopic = (
+        "bertopic" in background if settings.analysis_worker_enabled else find_spec("bertopic")
+    )
+    methods = ["kmeans", "lda"] + (["bertopic"] if bertopic else [])
     return Options(
         methods=methods,
         llm_available=_llm_available(settings),
@@ -205,9 +219,10 @@ def options() -> Options:
         dataset_has_labels=(
             settings.data_path.is_file() and StaticSource(settings.data_path).labels() is not None
         ),
-        history_available=_store(settings) is not None,
+        history_available=store is not None,
         auth_required=settings.auth_enabled,
         live_search_available=bool(settings.twitterapi_io_api_key),
+        background_methods=sorted(background),
     )
 
 
@@ -217,8 +232,10 @@ def me(user: CurrentUser) -> dict:
     return {"id": user.id, "email": user.email} if user else {"id": None, "email": None}
 
 
-@app.post("/api/runs", response_model=RunResponse)
-def create_run(req: RunRequest, user: CurrentUser) -> RunResponse:
+@app.post(
+    "/api/runs", response_model=RunResponse | QueuedRun, responses={202: {"model": QueuedRun}}
+)
+def create_run(req: RunRequest, user: CurrentUser, response: Response) -> RunResponse | QueuedRun:
     """Ejecuta el agente y devuelve tópicos, asignaciones y métricas.
 
     Con base de datos, la corrida se guarda con estado `running` antes de empezar y cada
@@ -239,6 +256,11 @@ def create_run(req: RunRequest, user: CurrentUser) -> RunResponse:
 
     run_id = req.run_id or uuid.uuid4().hex
     store = _store(settings)
+    if req.background or (req.method == "bertopic" and settings.analysis_worker_enabled):
+        if not settings.analysis_worker_enabled or store is None:
+            raise HTTPException(503, "La cola de análisis no está configurada.")
+        response.status_code = 202
+        return _enqueue_run(store, req, settings, run_id, user)
     sink = None
     if store is not None:
         llm_model = settings.llm_model if settings.llm_provider != "none" else None
@@ -250,7 +272,7 @@ def create_run(req: RunRequest, user: CurrentUser) -> RunResponse:
                 req.theme,
                 req.method,
                 llm_model,
-                req.model_dump(exclude={"run_id"}),
+                req.model_dump(exclude={"run_id", "background"}),
                 user_id=user.id if user else None,
                 user_email=user.email if user else None,
             )
@@ -262,6 +284,55 @@ def create_run(req: RunRequest, user: CurrentUser) -> RunResponse:
             log.exception("No se pudo registrar la corrida %s en la base", run_id)
             store = None
 
+    return _execute_run(req, settings, run_id, store, sink)
+
+
+def _enqueue_run(
+    store: RunStore, req: RunRequest, settings: Settings, run_id: str, user: User | None
+) -> QueuedRun:
+    owner = user.id if user else None
+    request = req.model_dump(mode="json", exclude={"run_id"})
+    request.update(background=True, _provider=settings.llm_provider)
+
+    def existing():
+        saved = store.get_run(run_id)
+        if saved and saved["user_id"] == owner and saved["params"] == request:
+            return QueuedRun(run_id=run_id, status=saved["status"])
+        if saved:
+            raise HTTPException(409, f"Ya existe una corrida con id {run_id}")
+        return None
+
+    if saved := existing():
+        return saved
+    if req.method not in store.worker_methods():
+        raise HTTPException(503, "No hay un worker disponible para este método.")
+    try:
+        store.create_run(
+            run_id,
+            req.theme,
+            req.method,
+            settings.llm_model if req.use_llm else None,
+            request,
+            user_id=owner,
+            user_email=user.email if user else None,
+            queued=True,
+        )
+    except IntegrityError:
+        if saved := existing():
+            return saved
+        raise
+    return QueuedRun(run_id=run_id, status="queued")
+
+
+def _execute_run(
+    req: RunRequest,
+    settings: Settings,
+    run_id: str,
+    store: RunStore | None,
+    sink: DatabaseSink | None,
+    *,
+    worker_id: str | None = None,
+) -> RunResponse:
     try:
         result = run_analysis(
             settings,
@@ -277,13 +348,13 @@ def create_run(req: RunRequest, user: CurrentUser) -> RunResponse:
             trace_sink=sink,
         )
     except ValueError as e:  # no se encontraron mensajes, o respuesta inválida del LLM
-        _fail(store, run_id, e)
+        _fail(store, run_id, e, worker_id=worker_id)
         raise HTTPException(404 if "No se encontraron" in str(e) else 502, str(e)) from e
     except ImportError as e:  # método no instalado (p. ej. BERTopic)
-        _fail(store, run_id, e)
+        _fail(store, run_id, e, worker_id=worker_id)
         raise HTTPException(400, str(e)) from e
     except Exception as e:
-        _fail(store, run_id, e)
+        _fail(store, run_id, e, worker_id=worker_id)
         raise
 
     frame = result.assignments_frame()
@@ -295,11 +366,16 @@ def create_run(req: RunRequest, user: CurrentUser) -> RunResponse:
         )
     if store is not None:
         try:
-            store.finish_run(run_id, result, metrics)
+            store.finish_run(run_id, result, metrics, worker_id=worker_id)
         except Exception as e:
             # El análisis terminó: se devuelve igual aunque no se haya podido guardar
             log.exception("No se pudo guardar la corrida %s", run_id)
-            _fail(store, run_id, RuntimeError(f"No se pudo guardar el resultado: {e}"))
+            _fail(
+                store,
+                run_id,
+                RuntimeError(f"No se pudo guardar el resultado: {e}"),
+                worker_id=worker_id,
+            )
 
     return RunResponse(
         run_id=run_id,
@@ -347,9 +423,15 @@ def list_history(
 
 @app.get("/api/runs/{run_id}", response_model=RunDetail)
 def get_run(run_id: str, user: CurrentUser) -> RunDetail:
-    run = _require_store().get_run(run_id)
+    store = _require_store()
+    run = store.get_run(run_id)
     if run is None:
         raise HTTPException(404, "No existe esa corrida")
+    if run["background"] and run["status"] == "running":
+        store.expire_worker_runs(run_id)
+        run = store.get_run(run_id)
+        if run is None:
+            raise HTTPException(404, "No existe esa corrida")
     return RunDetail(**run)
 
 
@@ -371,7 +453,25 @@ def delete_run(run_id: str, user: CurrentUser) -> None:
         raise HTTPException(404, "No existe esa corrida")
     if run["user_id"] and (user is None or run["user_id"] != user.id):
         raise HTTPException(403, "Solo quien ejecutó la corrida puede borrarla")
+    if run["background"] and run["status"] in ACTIVE_RUN_STATUSES:
+        raise HTTPException(409, "Cancelá la corrida antes de borrarla.")
     store.delete_run(run_id)
+
+
+@app.post("/api/runs/{run_id}/cancel", response_model=QueuedRun)
+def cancel_run(run_id: str, user: CurrentUser) -> QueuedRun:
+    store = _require_store()
+    run = store.get_run(run_id)
+    if run is None:
+        raise HTTPException(404, "No existe esa corrida")
+    if run["user_id"] and (user is None or run["user_id"] != user.id):
+        raise HTTPException(403, "Solo quien ejecutó la corrida puede cancelarla")
+    if run["status"] == "cancelled" or store.cancel_run(run_id):
+        return QueuedRun(run_id=run_id, status="cancelled")
+    latest = store.get_run(run_id)
+    if latest and latest["status"] == "cancelled":
+        return QueuedRun(run_id=run_id, status="cancelled")
+    raise HTTPException(409, "La corrida ya no se puede cancelar.")
 
 
 # --- Sesiones de monitoreo ------------------------------------------------------
@@ -501,11 +601,13 @@ def _database_error(_request, exc: SQLAlchemyError) -> JSONResponse:
     )
 
 
-def _fail(store: RunStore | None, run_id: str, error: Exception) -> None:
+def _fail(
+    store: RunStore | None, run_id: str, error: Exception, *, worker_id: str | None = None
+) -> None:
     if store is None:
         return
     try:
-        store.fail_run(run_id, f"{type(error).__name__}: {error}")
+        store.fail_run(run_id, f"{type(error).__name__}: {error}", worker_id=worker_id)
     except Exception:
         log.exception("No se pudo marcar como fallida la corrida %s", run_id)
 

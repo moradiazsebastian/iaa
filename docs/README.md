@@ -29,6 +29,7 @@ foco eval / repro / compare → métricas         evaluation/metrics.py
 | `api.py`, `api/index.py`, `vercel.json` | API HTTP para la app web y su despliegue en Vercel | [web.md](web.md) |
 | `monitoring*.py` | Sesiones, aprobaciones, autorrevisión, acciones y resumen del chat | [web.md](web.md#sesiones-de-monitoreo) |
 | `db/` | Base de datos de la app web: corridas, tópicos, asignaciones y trazas | [database.md](database.md) |
+| `worker.py` | Cola durable y ejecución fuera de la API | [worker.md](worker.md) |
 | `auth.py`, `web/src/proxy.ts`, `web/src/app/login/` | Login con Google (Supabase) solo para el equipo | [auth.md](auth.md) |
 | `config.py` | Configuración leída de `.env` | [config.md](config.md) |
 | `llm.py` | Acceso al LLM con salida estructurada y caché en disco | [llm.md](llm.md) |

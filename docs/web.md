@@ -196,6 +196,12 @@ recuperación de operaciones en curso queda para el worker.
 ### `GET /api/health`
 `{"status": "ok", "version": "0.1.0"}`
 
+Análisis rápido admite `background: true` en `POST /api/runs` cuando el método figura
+en `background_methods` de `/api/options`. La API devuelve HTTP 202 con el ID para
+seguir la corrida en `GET /api/runs/{id}` y consultar su traza. Para cancelar, el
+propietario usa `POST /api/runs/{id}/cancel`. La ejecución síncrona de K-means y LDA
+sigue disponible. [Configuración del worker](worker.md)
+
 ### `GET /api/options`
 Lo que la interfaz puede ofrecer:
 

@@ -67,6 +67,8 @@ class Settings(BaseSettings):
     database_url: str | None = Field(
         default=None, validation_alias=AliasChoices("DATABASE_URL", "POSTGRES_URL")
     )
+    analysis_worker_enabled: bool = False
+    analysis_worker_max_seconds: int = Field(3600, ge=60, le=86400)
 
     # Login con Supabase Auth (ver auth.py). Con alguna de las dos primeras, la API pide login.
     supabase_url: str | None = Field(

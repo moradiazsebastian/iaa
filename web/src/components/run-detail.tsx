@@ -7,7 +7,7 @@ import useSWR from "swr";
 import { ArrowLeft, CircleAlert, Trash2 } from "lucide-react";
 import { ResultsPanel, type ResultsView } from "@/components/results-panel";
 import { TraceView } from "@/components/trace-view";
-import { deleteRun, fetchRun, historyErrorMessage } from "@/lib/api";
+import { cancelRun, deleteRun, fetchRun, historyErrorMessage } from "@/lib/api";
 import { formatDate, formatUsd, statusLabels } from "@/lib/format";
 import { getBrowserSupabase } from "@/lib/supabase/client";
 import type { AnalysisResult, RunDetail as RunDetailData, RunStats } from "@/lib/types";
@@ -16,13 +16,14 @@ import type { AnalysisResult, RunDetail as RunDetailData, RunStats } from "@/lib
 export function RunDetail() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { data: run, error, isLoading } = useSWR(`/api/runs/${encodeURIComponent(id)}`, fetchRun, {
-    refreshInterval: (latest) => (latest?.status === "running" ? 3000 : 0),
+  const { data: run, error, isLoading, mutate } = useSWR(`/api/runs/${encodeURIComponent(id)}`, fetchRun, {
+    refreshInterval: (latest) => (latest?.status === "running" || latest?.status === "queued" ? 3000 : 0),
   });
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<ResultsView>("topics");
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
@@ -42,6 +43,22 @@ export function RunDetail() {
   if (isLoading || !run) return <div className="inline-empty">Cargando la corrida…</div>;
 
   const canDelete = !!run.user_email && run.user_email === sessionEmail;
+  const active = run.status === "queued" || run.status === "running";
+  const canCancel = active && run.background && (!run.user_email || canDelete);
+
+  async function handleCancel() {
+    setIsCancelling(true);
+    setDeleteError(null);
+    try {
+      await cancelRun(id);
+      await mutate();
+    } catch (failure) {
+      setDeleteError(historyErrorMessage(failure));
+      void mutate();
+    } finally {
+      setIsCancelling(false);
+    }
+  }
 
   async function handleDelete() {
     setIsDeleting(true);
@@ -66,7 +83,12 @@ export function RunDetail() {
           <span>{formatDate(run.created_at)}</span>
           <span>Costo {formatUsd(run.cost_usd)}</span>
         </div>
-        {canDelete && (
+        {canCancel && (
+          <button className="secondary-button" type="button" disabled={isCancelling} onClick={() => void handleCancel()}>
+            {isCancelling ? "Cancelando…" : "Cancelar corrida"}
+          </button>
+        )}
+        {canDelete && !(active && run.background) && (
           confirmDelete ? (
             <div className="delete-confirm" role="group" aria-label="Confirmar borrado">
               <span>¿Borrar esta corrida y su ejecución?</span>
@@ -110,11 +132,13 @@ export function RunDetail() {
         <section className="results-card" aria-labelledby="execution-title">
           <div className="results-heading">
             <div>
-              <p className="section-kicker">{run.status === "running" ? "EN CURSO" : "EJECUCIÓN"}</p>
+              <p className="section-kicker">{run.status === "queued" ? "EN COLA" : run.status === "running" ? "EN CURSO" : "EJECUCIÓN"}</p>
               <h2 id="execution-title">{run.theme}</h2>
             </div>
           </div>
-          <TraceView runId={run.id} />
+          {run.status === "queued"
+            ? <p className="inline-empty" role="status">La corrida comenzará cuando haya un worker disponible.</p>
+            : <TraceView runId={run.id} active={active} />}
         </section>
       )}
     </>

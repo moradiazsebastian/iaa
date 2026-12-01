@@ -7,6 +7,7 @@ import type {
   HistoryPage,
   RunDetail,
   RunList,
+  QueuedRun,
   Trace,
 } from "@/lib/types";
 
@@ -85,7 +86,7 @@ export async function requestSessionStream<T>(
 export const fetchAnalysisOptions = (path: string) => requestJson<AnalysisOptions>(path);
 
 export const createAnalysis = (request: AnalysisRequest) =>
-  requestJson<AnalysisResult>("/api/runs", {
+  requestJson<AnalysisResult | QueuedRun>("/api/runs", {
     method: "POST",
     body: JSON.stringify(request),
   });
@@ -106,6 +107,8 @@ export const historyPath = (mine: boolean, offset: number, limit = 15) =>
 export const fetchHistory = (path: string) => requestJson<HistoryPage>(path);
 export const fetchRun = (path: string) => requestJson<RunDetail>(path);
 export const fetchTrace = (path: string) => requestJson<Trace>(path);
+export const cancelRun = (id: string) =>
+  requestJson<QueuedRun>(`/api/runs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
 
 export async function deleteRun(id: string): Promise<void> {
   const response = await fetch(`${apiBaseUrl}/api/runs/${encodeURIComponent(id)}`, {
@@ -138,7 +141,7 @@ export function errorMessage(error: unknown): string {
     if (error.status === 400) return "Ese método no está disponible en este entorno.";
     if (error.status === 404) return "No encontramos mensajes para esa temática y esas palabras clave.";
     if (error.status === 422) return "Revisá los valores: alguno está fuera del rango permitido.";
-    if (error.status === 503) return "No hay un proveedor de IA configurado. Probá el modo sin IA o configurá el proveedor.";
+    if (error.status === 503) return error.message;
     return error.message;
   }
 

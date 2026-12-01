@@ -29,12 +29,13 @@ Antes de cerrar cualquier cambio, revisá y mantené actualizados `README.md`, e
 - El resumen se abre desde el encabezado del chat. La reclasificación se ofrece en el resultado vigente. Una búsqueda sugerida se puede preparar con texto y conserva su propia aprobación antes de descargar.
 - La primera propuesta puede usar una exploración de una página en X para obtener contexto de un evento reciente identificable. Se registra por separado y cuenta contra el presupuesto de la sesión.
 - Análisis rápido (legacy) y la CLI siguen disponibles. Vercel sirve la web y la API, y Supabase guarda sesiones, corridas y trazas. La revisión del esquema verificada en producción es `0006`.
+- El worker usa la revisión `0007` para publicar sus métodos. La cola de Análisis rápido se activa con `ANALYSIS_WORKER_ENABLED`. Ver [operación del worker](docs/worker.md).
 
 ## Pendientes
 
 - Mejorar la validación del análisis con datos etiquetados y comparar precisión, latencia y costo por proveedor y etapa.
 - Revisar la caída durante la ejecución de Decisions a modelo estructurado antes de usar reglas locales, cuando alcance el presupuesto.
-- Incorporar trabajos en segundo plano para corridas largas y BERTopic en la web.
+- Desplegar el worker y validar BERTopic desde la web.
 - Medir cuánto aporta la exploración inicial y verificar el streaming del chat a través de Vercel. Ver pasos 5.6 y 5.7 del roadmap.
 - Ampliar las acciones de tópicos con renombrado, unión y valoración, manteniendo versiones y aprobaciones.
 - Definir cuotas por usuario y retención de datos y trazas. Ver el [roadmap](docs/roadmap.md) para el detalle.

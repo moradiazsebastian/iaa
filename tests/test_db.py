@@ -59,6 +59,19 @@ def test_migrations_match_the_models(db_url):
     assert diff == []
 
 
+def test_worker_claim_and_cancel_use_the_same_status_guard(store):
+    store.heartbeat("present", ["kmeans"])
+    store.create_run("queued-demo", "Debate", "kmeans", None, {"background": True}, queued=True)
+    assert store.worker_methods() == {"kmeans"}
+    assert store.claim_run("present", ["lda"]) is None
+    job = store.claim_run("present", ["kmeans"])
+    assert job["id"] == "queued-demo"
+    store.expire_worker_runs()
+    assert store.worker_owns_run(job["id"], "present")
+    assert store.cancel_run(job["id"])
+    assert not store.worker_owns_run(job["id"], "present")
+
+
 def test_history_paginates_quick_runs_and_sessions_without_exposing_other_sessions(store):
     one, two = uuid.uuid4().hex, uuid.uuid4().hex
     store.create_run("quick-one", "Debate", "kmeans", None, {}, user_id=one)

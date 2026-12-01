@@ -26,6 +26,13 @@ class MonitoringSessionRow(Base):
     state: Mapped[dict] = mapped_column(JsonType)
 
 
+class AnalysisWorkerRow(Base):
+    __tablename__ = "analysis_workers"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    methods: Mapped[list[str]] = mapped_column(JsonType)
+
+
 class Run(Base):
     __tablename__ = "runs"
 

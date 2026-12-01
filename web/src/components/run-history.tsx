@@ -22,7 +22,7 @@ export function RunHistory() {
   const [mine, setMine] = useState(false);
   const [page, setPage] = useState(0);
   const { data, error, isLoading } = useSWR(historyPath(mine, page * PAGE_SIZE, PAGE_SIZE), fetchHistory, {
-    refreshInterval: (latest) => (latest?.entries.some((r) => r.status === "running" || r.status === "planning") ? 4000 : 0),
+    refreshInterval: (latest) => (latest?.entries.some((r) => ["queued", "running", "planning"].includes(r.status)) ? 4000 : 0),
   });
   const pageCount = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
 

@@ -45,10 +45,12 @@ export function formatMs(ms: number): string {
 }
 
 export const statusLabels: Record<string, string> = {
+  queued: "En cola",
   running: "En curso",
   succeeded: "Completada",
   degraded: "Con presupuesto agotado",
   failed: "Falló",
+  cancelled: "Cancelada",
   incompleta: "En curso",
 };
 

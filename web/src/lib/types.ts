@@ -9,6 +9,7 @@ export interface AnalysisOptions {
   history_available?: boolean;
   auth_required?: boolean;
   live_search_available?: boolean;
+  background_methods?: string[];
 }
 
 export interface ModelOption {
@@ -29,6 +30,7 @@ export interface AnalysisRequest {
   use_llm: boolean;
   model?: string | null;
   evaluate: boolean;
+  background?: boolean;
   run_id?: string;
 }
 
@@ -62,7 +64,12 @@ export interface RunStats {
   cost_usd?: number;
 }
 
-export type RunStatus = "running" | "succeeded" | "degraded" | "failed";
+export type RunStatus = "queued" | "running" | "succeeded" | "degraded" | "failed" | "cancelled";
+
+export interface QueuedRun {
+  run_id: string;
+  status: RunStatus;
+}
 
 export interface ClusterMetrics {
   n?: number;
@@ -107,6 +114,7 @@ export interface AnalysisResult {
 // --- Historial -----------------------------------------------------------------
 
 export interface RunSummary {
+  background?: boolean;
   id: string;
   user_email: string | null;
   status: RunStatus;
