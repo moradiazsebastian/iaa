@@ -117,6 +117,50 @@ def test_stream_yields_text_before_operation_finishes():
     asyncio.run(read())
 
 
+def test_initial_plan_explanation_uses_saved_scope_without_narration(client, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-stream")
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake-twitter")
+    monkeypatch.setenv("MONITORING_X_EXPLORATION", "false")
+
+    class Planner:
+        def __init__(self, settings):
+            pass
+
+        def structured(self, schema, system, user, *, task):
+            return schema(
+                theme="Aniversario de ChatGPT",
+                keywords=["ChatGPT"],
+                since="2026-11-30T03:00:00Z",
+                until="2026-12-01T03:00:00Z",
+                reason="Buscar reacciones.",
+                search_kind="event",
+                window_hours=None,
+                period_reason="Día del aniversario.",
+            )
+
+    monkeypatch.setattr(monitoring, "LLM", Planner)
+    state = client.post("/api/sessions", json={"source": "twitterapi", "max_cost_usd": 0.02}).json()
+    path = f"/api/sessions/{state['id']}"
+    response = client.post(
+        f"{path}/messages",
+        json={
+            "content": "¿Qué se menciona en torno al cuarto aniversario de ChatGPT?",
+            "time_zone": "America/Buenos_Aires",
+        },
+        headers={"Accept": "text/event-stream"},
+    )
+    saved = client.get(path).json()
+    explanation = saved["initial_plan_explanation"]
+    assert "X (Twitter)" in explanation
+    assert "desde el 30/11/2026 a las 00:00 hasta el 01/12/2026 a las 00:00" in explanation
+    assert "aprobarlo para iniciar" in explanation
+    assert response.text.count("event: text_delta") == 1
+    assert explanation in response.text
+    assert saved["status"] == "awaiting_approval" and saved["decisions"] == []
+    assert saved["result"] is None
+
+
 @pytest.mark.parametrize("budget", [None, 0.02])
 def test_the_plan_counts_optional_streamed_review_before_approval(client, monkeypatch, budget):
     monkeypatch.setenv("LLM_PROVIDER", "openai")

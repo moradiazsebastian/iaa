@@ -198,9 +198,12 @@ class TopicClusterer:
         tweets: list[Tweet],
         labels: np.ndarray,
     ) -> dict[int, tuple[str, str]]:
-        """Nombre y descripción de cada cluster: con el LLM, o con términos TF-IDF si no hay LLM."""
         terms = top_terms([t.text for t in tweets], labels)
-        fallback = {c: (", ".join(ts[:3]), "Términos: " + ", ".join(ts)) for c, ts in terms.items()}
+        label = "Subtópico" if parent_path else "Tópico"
+        fallback = {
+            c: (f"{label} {index}", "Términos: " + ", ".join(terms[c]))
+            for index, c in enumerate(sorted(terms), start=1)
+        }
         if not self.llm.enabled:
             return fallback
 

@@ -28,7 +28,7 @@ Antes de cerrar cualquier cambio, revisá y mantené actualizados `README.md`, e
 - Los ajustes de monitoreo de este checkout sincronizan etiquetas del plan, muestran la etapa en curso como último mensaje arriba de la caja de texto, mantienen cada sugerencia en su ronda y distinguen una falla del proveedor de una búsqueda vacía. Consultá Git y Vercel para determinar si esos ajustes están publicados.
 - El resumen se abre desde el encabezado del chat. La reclasificación se ofrece en el resultado vigente. Una búsqueda sugerida se puede preparar con texto y conserva su propia aprobación antes de descargar.
 - La primera propuesta puede usar una exploración de una página en X para obtener contexto de un evento reciente identificable. Se registra por separado y cuenta contra el presupuesto de la sesión.
-- La explicación del primer plan se conserva en una entrada del agente anterior al widget, incluso al reabrir la sesión.
+- La explicación del primer plan se construye a partir de la propuesta validada y se guarda antes del widget. Los nombres de tópicos nuevos se generan en español, también para corpus en otros idiomas.
 - Análisis rápido (legacy) y la CLI siguen disponibles. Vercel sirve la web y la API, y Supabase guarda sesiones, corridas y trazas. La revisión del esquema verificada en producción es `0007`, con RLS en `analysis_workers`.
 - El worker usa la revisión `0007` para publicar sus métodos. La cola de Análisis rápido se activa con `ANALYSIS_WORKER_ENABLED`. Ver [operación del worker](docs/worker.md).
 

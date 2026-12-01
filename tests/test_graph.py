@@ -1,7 +1,10 @@
 import re
 
+import numpy as np
 import pytest
 
+from foco_social import prompts
+from foco_social.analysis_tools import TopicClusterer
 from foco_social.graph.nodes import plan_keywords
 from foco_social.llm import LLM
 from foco_social.runner import run_analysis, save_run
@@ -68,6 +71,19 @@ def test_save_run_writes_outputs(settings, tmp_path):
     run_dir = save_run(result, settings, tmp_path / "run")
     for name in ["config.json", "topics.json", "assignments.csv", "report.md"]:
         assert (run_dir / name).exists()
+
+
+def test_topic_labels_for_an_english_corpus_use_spanish(settings, monkeypatch):
+    monkeypatch.setattr(
+        "foco_social.analysis_tools.top_terms",
+        lambda texts, labels: {0: ["election"], 1: ["health"]},
+    )
+    clusterer = TopicClusterer(LLM(settings), settings)
+    assert clusterer._label("Election", "", None, [], np.array([])) == {
+        0: ("Tópico 1", "Términos: election"),
+        1: ("Tópico 2", "Términos: health"),
+    }
+    assert "todos los nombres y descripciones en español" in prompts.LABEL_SYSTEM
 
 
 class ScriptedPlanner(StubLLM):
