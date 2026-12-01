@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from importlib.util import find_spec
 from math import ceil
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -26,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from foco_social.analysis_tools import NoTweetsFound
 from foco_social.config import Settings
+from foco_social.db import RunStore
 from foco_social.db.models import MonitoringSessionRow
 from foco_social.decisions import DECISION_MODELS, decision_key
 from foco_social.llm import (
@@ -83,7 +85,11 @@ Status = Literal[
     "draft", "planning", "awaiting_approval", "running", "completed", "rejected", "failed"
 ]
 Source = Literal["dataset", "twitterapi"]
+TopicBackend = Literal["kmeans", "bertopic", "bertopic_worker"]
+MONITORING_BERTOPIC = "monitoring_bertopic"
+MONITORING_BERTOPIC_LIVE = "monitoring_bertopic_live"
 ExecutionStep = Literal[
+    "queued",
     "preparing_search",
     "exploring_x",
     "downloading",
@@ -369,6 +375,7 @@ class Proposal(BaseModel):
     review_included: bool = False
     classification_options: list[Classifier] = Field(default_factory=lambda: ["local"])
     live_search: LiveSearchPlan | None = None
+    topic_backend: TopicBackend | None = None
 
 
 class Decision(BaseModel):
@@ -478,6 +485,12 @@ class PreviousPilot(BaseModel):
     review: SearchReview | None = None
 
 
+class MonitoringJob(BaseModel):
+    deadline: AwareDatetime
+    claimed_by: str | None = None
+    analysis_budget: float | None = None
+
+
 class MonitoringSession(BaseModel):
     id: str
     created_at: datetime
@@ -485,6 +498,7 @@ class MonitoringSession(BaseModel):
     source: Source = "dataset"
     status: Status = "draft"
     execution_step: ExecutionStep | None = None
+    worker_job: MonitoringJob | None = Field(None, exclude=True)
     initial_exploration: InitialExploration | None = None
     initial_narration: str | None = None
     initial_plan_explanation: str | None = None
@@ -585,13 +599,18 @@ class SessionStore:
                     MonitoringSessionRow.owner_id == self.owner_id,
                     MonitoringSessionRow.revision == revision,
                 )
-                .values(
-                    revision=revision + 1, state=state.model_dump(mode="json", exclude={"summary"})
-                )
+                .values(revision=revision + 1, state=self._serialize(state))
             )
             if result.rowcount != 1:
                 raise SessionConflict("La sesión cambió. Volvé a consultar su estado.")
         return revision + 1
+
+    @staticmethod
+    def _serialize(state: MonitoringSession) -> dict:
+        data = state.model_dump(mode="json", exclude={"summary"})
+        if state.worker_job:
+            data["worker_job"] = state.worker_job.model_dump(mode="json")
+        return data
 
 
 class _ExecutionProgress:
@@ -726,7 +745,13 @@ class MonitoringService:
     def _save_initial_proposal(
         self, state: MonitoringSession, message: Situation, scope: PilotScope, reason: str
     ) -> None:
-        state.proposal = self._proposal(state, scope, reason, select_classifier=True)
+        state.proposal = self._proposal(
+            state,
+            scope,
+            reason,
+            select_classifier=True,
+            topic_backend=self._topic_backend(scope.source) if message.id else "kmeans",
+        )
         state.initial_plan_explanation = _explain_plan(state.proposal, message.time_zone)
         if state.stream_review:
             state.initial_narration = state.initial_plan_explanation
@@ -1153,7 +1178,9 @@ class MonitoringService:
             self.store.save(state, revision)
             return state
 
-        current = self._proposal(state, proposal.scope, proposal.reason)
+        current = self._proposal(
+            state, proposal.scope, proposal.reason, topic_backend=proposal.topic_backend or "kmeans"
+        )
         if not proposal.review_included and current.review_included:
             current = current.model_copy(
                 update={
@@ -1169,15 +1196,17 @@ class MonitoringService:
                 update={
                     "id": proposal.id,
                     "classification_options": proposal.classification_options,
+                    "topic_backend": proposal.topic_backend,
                 }
             )
             != proposal
         ):
             raise SessionConflict("Cambió la configuración de la búsqueda. Revisá y editá el plan.")
         self._check_search_budget(state, proposal)
+        self._prepare_backend(state, proposal)
         state.decisions.append(record)
         state.status = "running"
-        state.execution_step = "preparing_search"
+        state.execution_step = "queued" if state.worker_job else "preparing_search"
         # Reclamar la propuesta antes de ejecutar evita repetir la búsqueda ante reintentos HTTP.
         try:
             revision = self.store.save(state, revision)
@@ -1186,7 +1215,13 @@ class MonitoringService:
             if any(record.decision == decision for record in latest.decisions):
                 return latest
             raise
+        if state.worker_job:
+            return state
+        return self._finish_search(state, revision, proposal)
 
+    def _finish_search(
+        self, state: MonitoringSession, revision: int, proposal: Proposal
+    ) -> MonitoringSession:
         progress = _ExecutionProgress(self.store, state, revision)
         with progress.track():
             try:
@@ -1205,6 +1240,7 @@ class MonitoringService:
                     "No se pudo ejecutar la búsqueda. Revisá la fuente y la configuración."
                 )
         state.execution_step = None
+        state.worker_job = None
         self.store.save(state, progress.revision)
         return state
 
@@ -1324,6 +1360,32 @@ class MonitoringService:
             updates["llm_provider"] = "none"
         return self.settings.model_copy(update=updates)
 
+    def _topic_backend(self, source: Source) -> TopicBackend:
+        capability = MONITORING_BERTOPIC_LIVE if source == "twitterapi" else MONITORING_BERTOPIC
+        if (
+            self.settings.analysis_worker_enabled
+            and capability in RunStore(self.store.engine).worker_methods()
+        ):
+            return "bertopic_worker"
+        return "bertopic" if find_spec("bertopic") else "kmeans"
+
+    def _prepare_backend(
+        self, state: MonitoringSession, proposal: Proposal, *, analysis_budget: float | None = None
+    ) -> None:
+        backend = proposal.topic_backend
+        if backend == "bertopic_worker":
+            if self._topic_backend(proposal.scope.source) != backend:
+                raise SessionConflict(
+                    "El worker de BERTopic no está disponible. Reintentá la aprobación."
+                )
+            state.worker_job = MonitoringJob(
+                deadline=datetime.now(timezone.utc)
+                + timedelta(seconds=self.settings.analysis_worker_max_seconds),
+                analysis_budget=analysis_budget,
+            )
+        elif backend == "bertopic" and not find_spec("bertopic"):
+            raise SessionConflict("BERTopic no está disponible. Volvé a preparar el plan.")
+
     def _decide_analysis(
         self, state: MonitoringSession, revision: int, decision: Decision
     ) -> MonitoringSession:
@@ -1350,6 +1412,10 @@ class MonitoringService:
                     proposal=plan, status="rejected", reason="Acción rechazada.", created_at=now
                 )
             )
+            state.pending_analysis = None
+            state.status = "completed"
+            self.store.save(state, revision)
+            return state
         else:
             current = self._analysis_proposal(
                 state.model_copy(update={"status": "completed"}), plan.scope
@@ -1361,10 +1427,20 @@ class MonitoringService:
                 raise SessionConflict(
                     "Cambió el costo o la configuración. Rechazá y volvé a preparar la acción."
                 )
+            limits = [
+                amount for amount in (plan.max_cost_usd, current.max_cost_usd) if amount is not None
+            ]
+            budget = min(limits, default=None)
+            if plan.scope.kind == "reclassify":
+                self._prepare_backend(state, search, analysis_budget=budget)
             state.decisions.append(record)
             state.status = "running"
             state.execution_step = (
-                "splitting" if plan.scope.kind == "split_topic" else "reclassifying"
+                "queued"
+                if state.worker_job
+                else "splitting"
+                if plan.scope.kind == "split_topic"
+                else "reclassifying"
             )
             try:
                 revision = self.store.save(state, revision)
@@ -1373,25 +1449,36 @@ class MonitoringService:
                 if any(record.decision == decision for record in latest.decisions):
                     return latest
                 raise
-            limits = [
-                amount for amount in (plan.max_cost_usd, current.max_cost_usd) if amount is not None
-            ]
-            progress = _ExecutionProgress(self.store, state, revision)
-            with progress.track():
-                execution, updated = self._execute_analysis(
-                    state, search, result, plan, now, max_cost_usd=min(limits, default=None)
-                )
-                state.analysis_executions.append(execution)
-                if updated is not None:
-                    state.result = updated
-                    state.review = self._review_search(state, search, updated)
-                elif state.review and state.review.split_topic_path:
-                    state.review = state.review.model_copy(update={"split_topic_path": None})
-            revision = progress.revision
+            if state.worker_job:
+                return state
+            return self._finish_analysis(state, revision, search, result, plan, now, budget)
+
+    def _finish_analysis(
+        self,
+        state: MonitoringSession,
+        revision: int,
+        search: Proposal,
+        result: PilotResult,
+        plan: AnalysisProposal,
+        now: datetime,
+        budget: float | None,
+    ) -> MonitoringSession:
+        progress = _ExecutionProgress(self.store, state, revision)
+        with progress.track():
+            execution, updated = self._execute_analysis(
+                state, search, result, plan, now, max_cost_usd=budget
+            )
+            state.analysis_executions.append(execution)
+            if updated is not None:
+                state.result = updated
+                state.review = self._review_search(state, search, updated)
+            elif state.review and state.review.split_topic_path:
+                state.review = state.review.model_copy(update={"split_topic_path": None})
         state.pending_analysis = None
         state.status = "completed"
         state.execution_step = None
-        self.store.save(state, revision)
+        state.worker_job = None
+        self.store.save(state, progress.revision)
         return state
 
     def _execute_analysis(
@@ -1429,6 +1516,8 @@ class MonitoringService:
                     status = "unchanged"
                     reason = "Los mensajes no formaron subtemas suficientemente separados."
             else:
+                if search.topic_backend in {"bertopic", "bertopic_worker"}:
+                    settings = settings.model_copy(update={"topic_model": "bertopic"})
                 revised_search = search.model_copy(
                     update={
                         "id": plan.id,
@@ -1568,8 +1657,12 @@ class MonitoringService:
         reason: str,
         *,
         select_classifier: bool = False,
+        topic_backend: TopicBackend | None = None,
     ) -> Proposal:
         settings = self._run_settings(state)
+        if topic_backend is None:
+            from_chat = state.opening_turns or (state.messages and state.messages[0].id)
+            topic_backend = self._topic_backend(scope.source) if from_chat else "kmeans"
         live_search = None
         if scope.source == "twitterapi":
             if not settings.twitterapi_io_api_key:
@@ -1600,7 +1693,14 @@ class MonitoringService:
             except OSError as exc:
                 raise SessionConflict("La fuente de la búsqueda no está disponible.") from exc
             dataset = path.name
-            revision = sha256(f"{path}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()
+            if topic_backend == "bertopic_worker":
+                digest = sha256()
+                with path.open("rb") as dataset_file:
+                    for chunk in iter(lambda: dataset_file.read(65536), b""):
+                        digest.update(chunk)
+                revision = digest.hexdigest()
+            else:
+                revision = sha256(f"{path}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()
         models = {}
         classifier_models: dict[Classifier, str] = {}
         if state.use_llm:
@@ -1639,6 +1739,7 @@ class MonitoringService:
             classification_options=classification_options,
             review_included=state.use_llm,
             live_search=live_search,
+            topic_backend=topic_backend,
         )
 
     def _execute(
@@ -1655,7 +1756,12 @@ class MonitoringService:
         if settings is None:
             reserved = proposal.live_search.max_cost_usd if proposal.live_search else 0
             settings = self._run_settings(state).model_copy(
-                update={"max_cost_usd": self._remaining_cost(state, reserved)}
+                update={
+                    "max_cost_usd": self._remaining_cost(state, reserved),
+                    "topic_model": "bertopic"
+                    if proposal.topic_backend in {"bertopic", "bertopic_worker"}
+                    else "kmeans",
+                }
             )
         llm = LLM(settings)
         provider = (

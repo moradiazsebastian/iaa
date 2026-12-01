@@ -31,6 +31,7 @@ Antes de cerrar cualquier cambio, revisá y mantené actualizados `README.md`, e
 - La explicación del primer plan se construye a partir de la propuesta validada y se guarda antes del widget. Los nombres de tópicos nuevos se generan en español, también para corpus en otros idiomas.
 - El chat guarda los turnos previos al plan por UUID y el objetivo acordado en `monitoring_brief`. Los clientes sin UUID conservan el inicio directo del plan.
 - `monitoring_evidence.py` consulta cifras y ejemplos dentro de la sesión autorizada. Las rondas se numeran por orden de ejecución y los ejemplos se limitan a cinco por consulta.
+- El chat prefiere BERTopic para búsquedas nuevas. Guarda el método en la propuesta aprobada y usa KMeans si BERTopic no está disponible al armarla. Las búsquedas pesadas se reclaman por revisión desde el worker.
 - Análisis rápido (legacy) y la CLI siguen disponibles. Vercel sirve la web y la API, y Supabase guarda sesiones, corridas y trazas. La revisión del esquema verificada en producción es `0007`, con RLS en `analysis_workers`.
 - El worker usa la revisión `0007` para publicar sus métodos. La cola de Análisis rápido se activa con `ANALYSIS_WORKER_ENABLED`. Ver [operación del worker](docs/worker.md).
 

@@ -181,6 +181,7 @@ export function MonitoringProposal({ proposal, pending, busy, narrated, onDecisi
               ].filter(Boolean).join(" ") : "Sin filtro por fecha"}</dd>
             </div>
             <div><dt>Uso de IA</dt><dd>{proposal.max_llm_calls ? `Hasta ${proposal.max_llm_calls} llamadas` : "Sin IA"}</dd></div>
+            {proposal.topic_backend && <div><dt>Agrupación</dt><dd>{proposal.topic_backend === "kmeans" ? "KMeans" : "BERTopic"}</dd></div>}
             <div><dt>Clasificación</dt><dd>{classifierLabels[scope.classification ?? "local"]}</dd></div>
             {scope.sentiment_target && <div><dt>Sentimiento sobre</dt><dd>{scope.sentiment_target}</dd></div>}
             {models.length > 0 && <div><dt>Modelos</dt><dd>{models.join(", ")}</dd></div>}

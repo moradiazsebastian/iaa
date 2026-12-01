@@ -532,6 +532,7 @@ const executionLabels = {
   review_search: "Evaluar hallazgos y cobertura",
   split_topic: "Detectar y refinar tópicos",
   "fit.kmeans": "Agrupar mensajes",
+  "fit.bertopic": "Agrupar mensajes con BERTopic",
   degraded: "Completada con limitaciones",
   no_matches: "Sin coincidencias",
   no_relevant: "Sin mensajes relevantes",

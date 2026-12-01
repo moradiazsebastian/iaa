@@ -158,6 +158,7 @@ pedir por texto. Ver [guía del chat](web.md#sesiones-de-monitoreo).
 | 5.7 ◐ | **Streaming del texto del agente.** SSE transmite respuestas conversacionales y autorrevisión cuando hay margen sin un tope explícito de costo. El primer plan muestra una explicación construida con la propuesta validada. Los controles aparecen con el estado persistido. |
 | 5.8 ✓ | **Conversación previa al plan.** El chat responde o pide una aclaración cuando corresponde. Conserva los turnos y reutiliza el objetivo acordado en el análisis. |
 | 5.9 ✓ | **Consultas sobre resultados guardados.** El chat puede consultar cifras, comparar rondas y mostrar ejemplos de una versión de un tópico. |
+| 5.10 ◐ | **BERTopic en el chat.** Es el método preferido en la API local y en el worker compatible. Queda verificar una búsqueda aprobada en la infraestructura de producción tras actualizar el worker. |
 
 **Terminado cuando:** un analista ajusta las keywords antes de buscar, conversa sobre el
 resultado, une dos tópicos desde el chat y deja su valoración, y todo queda en la traza y en

@@ -1,6 +1,7 @@
 # Corridas en segundo plano
 
-El worker procesa corridas de **Análisis rápido (legacy)**. La API registra una corrida
+El worker procesa corridas de **Análisis rápido (legacy)** y búsquedas aprobadas del
+**chat de monitoreo** con BERTopic. Para Análisis rápido, la API registra una corrida
 en Supabase con estado `queued` y devuelve su ID. Un worker reclama la corrida de forma
 atómica y ejecuta el mismo análisis de la API en un proceso separado. El historial
 muestra los pasos a medida que quedan guardados. Quien inició la corrida puede
@@ -24,6 +25,9 @@ python -m foco_social.worker
 Una vez activo, **Ejecutar en segundo plano** aparece para los métodos disponibles.
 BERTopic se encola automáticamente si lo ofrece el worker. En local, el worker
 anuncia BERTopic si el entorno tiene instaladas sus dependencias opcionales.
+En el chat, la propuesta indica BERTopic cuando lo ofrece un worker compatible.
+Al aprobarla, el chat muestra la espera, la descarga, el análisis y la revisión.
+El worker también procesa la reclasificación aprobada de esas rondas.
 Si el entorno de Python es de solo lectura, configurá `NUMBA_CACHE_DIR` con una ruta
 escribible para la caché de UMAP.
 
@@ -36,6 +40,9 @@ escribible para la caché de UMAP.
 3. Ejecutá la imagen en un Cloud Run worker pool con una instancia y, para empezar,
    2 vCPU y 4 GB de memoria. Configurá la conexión a Supabase y las credenciales del LLM
    como secretos. Usá el mismo dataset y las mismas rutas de modelos que usa la API.
+   Para ejecutar búsquedas del chat en vivo, el worker también necesita
+   `TWITTERAPI_IO_API_KEY`. Con esa configuración anuncia la capacidad de monitoreo
+   para X. El plan compara los modelos y el presupuesto con el worker antes de ejecutar.
 4. Cuando el worker esté activo, habilitá `ANALYSIS_WORKER_ENABLED=true` en la API.
    Comprobá `background_methods` en `/api/options` y ejecutá una corrida de prueba
    sobre el dataset sintético. `ANALYSIS_WORKER_MAX_SECONDS` vale 3600 por defecto.

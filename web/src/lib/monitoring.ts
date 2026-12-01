@@ -4,7 +4,7 @@ import type { Topic, TraceSpan, TraceSummary, TweetAssignment } from "@/lib/type
 export type Classifier = "local" | "structured" | "decisions";
 export type TweetSource = "dataset" | "twitterapi";
 export type LiveSearchClause = { mode: "all" | "phrase"; terms: string[] };
-export type ExecutionStep = "preparing_search" | "exploring_x" | "downloading" | "classifying" | "grouping" | "reviewing" | "splitting" | "reclassifying";
+export type ExecutionStep = "queued" | "preparing_search" | "exploring_x" | "downloading" | "classifying" | "grouping" | "reviewing" | "splitting" | "reclassifying";
 
 interface LiveQuery {
   query: string;
@@ -93,6 +93,7 @@ export interface PilotProposal {
   max_llm_calls: number;
   classification_options?: Classifier[];
   live_search?: LiveSearchPlan | null;
+  topic_backend?: "kmeans" | "bertopic" | "bertopic_worker" | null;
 }
 
 export type AnalysisRequest =

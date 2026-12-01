@@ -5,6 +5,7 @@ export type MonitoringAction = "planning" | "running" | "saving" | "replying" | 
 type SessionStatus = Pick<MonitoringSession, "status" | "execution_step">;
 
 const executionLabels: Record<ExecutionStep, string> = {
+  queued: "Esperando que se libere el worker de BERTopic…",
   preparing_search: "Preparando el plan de búsqueda…",
   exploring_x: "Explorando una muestra de X…",
   downloading: "Descargando mensajes de la fuente…",
