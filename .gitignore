@@ -17,6 +17,8 @@
 !/README.md
 !/AGENTS.md
 !/CONTRIBUTING.md
+!/Dockerfile.worker
+!/.dockerignore
 
 # data/: solo el dataset sintético y su README. Los datos reales quedan locales.
 /data/*

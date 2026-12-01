@@ -1,0 +1,144 @@
+"""Supervisor de corridas durables. Cada análisis corre en un proceso cancelable."""
+
+import argparse
+import logging
+import multiprocessing
+import signal
+from importlib.util import find_spec
+from threading import Event
+from time import monotonic
+from uuid import uuid4
+
+from fastapi import HTTPException
+from sqlalchemy.exc import SQLAlchemyError
+
+from foco_social.api import RunRequest, _execute_run, _settings
+from foco_social.db import DatabaseSink, RunStore, get_engine
+from foco_social.llm import validate_analysis_llm
+
+log = logging.getLogger(__name__)
+POLL_SECONDS = 2
+HEARTBEAT_SECONDS = 10
+
+
+def execute_job(database_url: str, worker_id: str, job: dict) -> None:
+    store = RunStore(get_engine(database_url))
+    run_id = job["id"]
+    if not store.worker_owns_run(run_id, worker_id):
+        return
+    try:
+        request = RunRequest.model_validate(job["params"])
+        settings = _settings(request.method, request.use_llm)
+        if settings.llm_provider != job["params"]["_provider"]:
+            raise ValueError(
+                "La configuración del proveedor cambió desde que se encoló la corrida."
+            )
+        if job["llm_model"]:
+            settings = settings.model_copy(update={"llm_model": job["llm_model"]})
+            validate_analysis_llm(settings, request.keywords)
+        _execute_run(request, settings, run_id, store, DatabaseSink(store), worker_id=worker_id)
+    except HTTPException as exc:
+        store.fail_run(run_id, str(exc.detail), worker_id=worker_id)
+    except (RuntimeError, ValueError) as exc:
+        store.fail_run(run_id, str(exc), worker_id=worker_id)
+
+
+def supervise_job(
+    store,
+    database_url: str,
+    worker_id: str,
+    methods: list[str],
+    job: dict,
+    stop: Event,
+    max_seconds: int,
+) -> None:
+    process = multiprocessing.get_context("spawn").Process(
+        target=execute_job, args=(database_url, worker_id, job)
+    )
+    process.start()
+    run_id = job["id"]
+    deadline = monotonic() + max_seconds
+    next_heartbeat = 0.0
+    try:
+        while process.is_alive():
+            if not store.worker_owns_run(run_id, worker_id):
+                break
+            if stop.is_set() or monotonic() >= deadline:
+                reason = (
+                    "El worker se apagó durante la ejecución."
+                    if stop.is_set()
+                    else "La corrida superó el tiempo máximo del worker."
+                )
+                store.fail_run(run_id, reason, worker_id=worker_id)
+                break
+            if monotonic() >= next_heartbeat:
+                store.heartbeat(worker_id, methods)
+                next_heartbeat = monotonic() + HEARTBEAT_SECONDS
+            stop.wait(POLL_SECONDS)
+        store.fail_run(
+            run_id, "El proceso de análisis terminó sin guardar el resultado.", worker_id=worker_id
+        )
+    finally:
+        if process.is_alive():
+            process.terminate()
+        process.join(5)
+        if process.is_alive():
+            process.kill()
+            process.join()
+        process.close()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--once", action="store_true", help="Reclama como máximo una corrida y sale."
+    )
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO)
+    settings = _settings()
+    if not settings.database_url:
+        parser.error("Configurá DATABASE_URL para ejecutar el worker.")
+    database_url = settings.database_url
+    store = RunStore(get_engine(database_url))
+    methods = ["kmeans", "lda"]
+    if find_spec("bertopic"):
+        methods.append("bertopic")
+    worker_id = uuid4().hex
+    stop = Event()
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    log.info("Worker iniciado: %s", ", ".join(methods))
+    next_heartbeat = 0.0
+    try:
+        while not stop.is_set():
+            try:
+                if monotonic() >= next_heartbeat:
+                    store.heartbeat(worker_id, methods)
+                    store.expire_worker_runs()
+                    next_heartbeat = monotonic() + HEARTBEAT_SECONDS
+                if job := store.claim_run(worker_id, methods):
+                    supervise_job(
+                        store,
+                        database_url,
+                        worker_id,
+                        methods,
+                        job,
+                        stop,
+                        settings.analysis_worker_max_seconds,
+                    )
+            except SQLAlchemyError:
+                log.warning("No se pudo acceder a la cola de análisis.")
+                if args.once:
+                    raise
+            if args.once:
+                break
+            stop.wait(POLL_SECONDS)
+    finally:
+        try:
+            store.retire_worker(worker_id)
+        except SQLAlchemyError:
+            log.warning("La presencia del worker vencerá automáticamente.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,12 @@
+**
+!Dockerfile.worker
+!pyproject.toml
+!README.md
+!src/
+!src/foco_social/
+!src/foco_social/**
+!data/
+!data/sample/
+!data/sample/**
+**/__pycache__
+**/.env*

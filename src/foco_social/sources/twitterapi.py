@@ -198,10 +198,12 @@ class TwitterApiSource:
         plan: LiveSearchPlan,
         *,
         min_request_interval: float = DEFAULT_TWITTERAPI_REQUEST_INTERVAL_S,
+        retry_transient: bool = True,
     ):
         self.key = key
         self.plan = plan
         self.min_request_interval = min_request_interval
+        self.retry_transient = retry_transient
         self.coverage = LiveCoverage(queries=[QueryCoverage(query=query) for query in plan.queries])
         self._query_ids: list[set[str]] = [set() for _ in plan.queries]
         self._tweets: list[Tweet] | None = None
@@ -263,11 +265,11 @@ class TwitterApiSource:
                         coverage.rate_limit_hits += 1
                         coverage.retry_after_seconds = ceil(delay)
                         rate_limited_query = i
-                        if not retried:
+                        if self.retry_transient and not retried:
                             pending.appendleft((i, cursor, True))
                             continue
                         break
-                    if status in TRANSIENT_STATUS and not retried:
+                    if status in TRANSIENT_STATUS and self.retry_transient and not retried:
                         pending.append((i, cursor, True))
                         continue
                     window.status = "provider_error"
@@ -276,7 +278,7 @@ class TwitterApiSource:
                         break
                     continue
                 except httpx.RequestError:
-                    if not retried:
+                    if self.retry_transient and not retried:
                         pending.append((i, cursor, True))
                         continue
                     window.status = "provider_error"

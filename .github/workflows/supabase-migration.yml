@@ -1,4 +1,4 @@
-name: Migración de sesiones en Supabase
+name: Migración de Foco Social en Supabase
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
       mode:
         description: Consultar el esquema, aplicar una revisión o retirar la compatibilidad temporal
         type: choice
-        options: [inspect, upgrade-0005, upgrade-0006, finish-0006]
+        options: [inspect, upgrade-0005, upgrade-0006, finish-0006, upgrade-0007]
         default: inspect
 
 permissions: {}
@@ -115,6 +115,32 @@ jobs:
           COMMIT;
           SQL
               ;;
+            upgrade-0007)
+              psql "${psql_args[@]}" <<'SQL'
+          BEGIN;
+          SET LOCAL lock_timeout = '5s';
+          SET LOCAL statement_timeout = '30s';
+          LOCK TABLE public.alembic_version IN EXCLUSIVE MODE;
+
+          DO $migration$
+          BEGIN
+              IF (SELECT array_agg(version_num::text) FROM public.alembic_version)
+                  IS DISTINCT FROM ARRAY['0006']::text[] THEN
+                  RAISE EXCEPTION 'La migración 0007 requiere exactamente la revisión 0006';
+              END IF;
+          END;
+          $migration$;
+
+          CREATE TABLE public.analysis_workers (
+              id VARCHAR(32) PRIMARY KEY,
+              seen_at TIMESTAMPTZ NOT NULL,
+              methods JSONB NOT NULL
+          );
+          ALTER TABLE public.analysis_workers ENABLE ROW LEVEL SECURITY;
+          UPDATE public.alembic_version SET version_num = '0007' WHERE version_num = '0006';
+          COMMIT;
+          SQL
+              ;;
             *) echo '::error::Modo de migración desconocido'; exit 1 ;;
           esac
           psql "${psql_args[@]}" --tuples-only --no-align <<'SQL'
@@ -135,5 +161,9 @@ jobs:
               'ausente'
           );
           SELECT 'created_at_index=' || (to_regclass('public.ix_monitoring_sessions_created_at') IS NOT NULL)::text;
+          SELECT 'analysis_workers_rls=' || COALESCE(
+              (SELECT relrowsecurity::text FROM pg_class WHERE oid = to_regclass('public.analysis_workers')),
+              'n/a'
+          );
           COMMIT;
           SQL

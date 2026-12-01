@@ -37,10 +37,201 @@ def pilot(client, *, keywords=None):
     return response.json()
 
 
+def test_chat_stream_persists_only_the_completed_reply(client, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-stream")
+    calls = []
+
+    class Narrator:
+        def __init__(self, settings):
+            pass
+
+        def structured(self, schema, system, user, *, task):
+            return schema(
+                action="reply",
+                reply="Encontré una reacción.",
+                since=None,
+                until=None,
+                keywords=None,
+                live_clauses=None,
+            )
+
+        def stream_text(self, system, answer, emit, *, task):
+            calls.append(answer)
+            emit("Encontré ")
+            emit("una reacción.")
+            return answer
+
+    monkeypatch.setattr(monitoring, "LLM", Narrator)
+    session = client.post("/api/sessions", json={"use_llm": True}).json()
+    path = f"/api/sessions/{session['id']}"
+    plan = client.post(
+        f"{path}/messages", json={"content": "Debate", "keywords": ["debate"]}
+    ).json()
+    body = {
+        "id": str(uuid4()),
+        "proposal_id": plan["proposal"]["id"],
+        "content": "¿Qué encontraste?",
+    }
+    headers = {"Accept": "text/event-stream"}
+    response = client.post(f"{path}/turns", headers=headers, json=body)
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.text.count("event: text_delta") == 2
+    assert (
+        response.text.index("Encontré ")
+        < response.text.index("una reacción.")
+        < response.text.index("event: final")
+    )
+    saved = client.get(path).json()
+    assert saved["turns"][-1]["reply"] == "Encontré una reacción."
+    assert saved["status"] == "awaiting_approval" and saved["decisions"] == []
+    assert "text_delta" not in client.post(f"{path}/turns", headers=headers, json=body).text
+    assert calls == ["Encontré una reacción."]
+
+
+def test_stream_yields_text_before_operation_finishes():
+    import asyncio
+
+    from pydantic import BaseModel
+
+    from foco_social.monitoring_stream import stream_session, text_emitter
+
+    done = Event()
+
+    class Result(BaseModel):
+        id: str = "persisted"
+
+    def operation():
+        text_emitter()("Primer fragmento")
+        assert done.wait(5)
+        return Result()
+
+    async def read():
+        iterator = stream_session(operation).body_iterator
+        assert (await anext(iterator)).startswith(":")
+        assert "Primer fragmento" in await asyncio.wait_for(anext(iterator), 3)
+        done.set()
+        assert "event: final" in await asyncio.wait_for(anext(iterator), 3)
+        await iterator.aclose()
+
+    asyncio.run(read())
+
+
+@pytest.mark.parametrize("budget", [None, 0.02])
+def test_the_plan_counts_optional_streamed_review_before_approval(client, monkeypatch, budget):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-stream")
+
+    class Narrator:
+        def __init__(self, settings):
+            pass
+
+        def stream_text(self, system, answer, emit, *, task):
+            emit(answer)
+            return answer
+
+    monkeypatch.setattr(monitoring, "LLM", Narrator)
+    message = {"content": "Debate", "keywords": ["debate"]}
+
+    def prepare(headers=None):
+        initial = client.post("/api/sessions", json={"max_cost_usd": budget}).json()
+        path = f"/api/sessions/{initial['id']}"
+        response = client.post(f"{path}/messages", json=message, headers=headers)
+        assert response.is_success
+        return client.get(path).json()
+
+    baseline = prepare()
+    streamed = prepare({"Accept": "text/event-stream"})
+    extra = int(budget is None)
+    assert streamed["proposal"]["max_llm_calls"] == baseline["proposal"]["max_llm_calls"] + extra
+    assert bool(streamed["initial_narration"]) == bool(extra)
+    assert streamed["status"] == "awaiting_approval" and streamed["decisions"] == []
+
+
 def decide(client, state, action, **fields):
     return client.post(
         f"/api/sessions/{state['id']}/decisions",
         json={"proposal_id": state["proposal"]["id"], "action": action, **fields},
+    )
+
+
+@pytest.mark.parametrize(
+    ("http_status", "budget", "expected_requests"),
+    [(200, None, 1), (503, None, 1), (200, 0.001, 0)],
+)
+def test_initial_x_exploration_is_bounded_and_never_executes_plan(
+    client, monkeypatch, http_status, budget, expected_requests
+):
+    import httpx
+
+    from foco_social.sources import twitterapi
+
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake-tweet-test")
+    monkeypatch.setattr(twitterapi._pacer, "wait", lambda *args: True)
+    calls = []
+
+    def download(_, url, *, params, timeout):
+        calls.append(params)
+        assert "(Banco Central)" in params["query"] and timeout <= 4
+        assert "cursor" not in params
+        published_at = int(params["query"].split("until_time:")[1]) - 60
+        return httpx.Response(
+            http_status,
+            request=httpx.Request("GET", url),
+            json={
+                "tweets": [
+                    {
+                        "id": str(i),
+                        "text": "#TasaNueva",
+                        "createdAt": datetime.fromtimestamp(published_at, timezone.utc).isoformat(),
+                    }
+                    for i in (1, 2)
+                ],
+                "has_next_page": True,
+                "next_cursor": "not-used",
+            },
+        )
+
+    class Planner:
+        def __init__(self, settings):
+            pass
+
+        def structured(self, schema, system, user, *, task):
+            assert ("#tasanueva" in system) == (http_status == 200 and expected_requests == 1)
+            return schema(
+                theme="Banco Central",
+                keywords=["Banco Central"],
+                reason="Contexto",
+                since=None,
+                until=None,
+                search_kind="event",
+                window_hours=8,
+                period_reason="Evento reciente",
+            )
+
+    monkeypatch.setattr(httpx.Client, "get", download)
+    monkeypatch.setattr(monitoring, "LLM", Planner)
+    monkeypatch.setattr(
+        monitoring, "run_analysis", lambda *a, **kw: pytest.fail("descarga sin aprobación")
+    )
+    state = client.post(
+        "/api/sessions", json={"source": "twitterapi", "max_cost_usd": budget}
+    ).json()
+    path = f"/api/sessions/{state['id']}"
+    payload = {"content": "¿Qué anunció el Banco Central hoy?"}
+    state = client.post(f"{path}/messages", json=payload).json()
+    assert state["status"] == "awaiting_approval" and state["result"] is None
+    assert state["summary"]["rounds"] == []
+    if expected_requests:
+        assert state["initial_exploration"]["coverage"]["requests"] == 1
+    else:
+        assert state["initial_exploration"] is None
+    assert client.post(f"{path}/messages", json=payload).status_code == 409
+    assert len(calls) == expected_requests
+    assert state["summary"]["exploration_cost_usd"] == (
+        0.0003 if http_status == 200 and expected_requests else 0
     )
 
 

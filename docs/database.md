@@ -77,6 +77,7 @@ descargar, y la base tiene texto de tweets y los emails del equipo.
 | `topics` | `run_id`, `path` | nombre, descripción, nivel, cantidad de mensajes y proporciones |
 | `assignments` | `run_id`, `tweet_id` | tópico asignado y texto del mensaje |
 | `spans` | `run_id`, `id` | la traza: los mismos campos que `trace.jsonl` (ver [observability.md](observability.md)) |
+| `analysis_workers` | `id` | última señal y métodos disponibles del worker de Análisis rápido (revisión `0007`) |
 
 Borrar una corrida borra en cascada sus tópicos, asignaciones y spans. Con el login activo,
 `runs` guarda también quién la ejecutó (`user_id`, `user_email`; migración `0003`; ver
@@ -100,6 +101,10 @@ migración.**
 
 Una falla al guardar la traza o el resultado no corta el análisis: se registra en el log y
 la respuesta llega igual.
+
+Las corridas en segundo plano empiezan en `queued`. El worker puede reclamar cada
+corrida una vez, y el propietario puede pasarla a `cancelled` antes de que termine.
+[Operación del worker](worker.md)
 
 ## Archivos
 

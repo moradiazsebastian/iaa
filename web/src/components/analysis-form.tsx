@@ -24,6 +24,7 @@ export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps
   // Vacías: así la IA arma las keywords a partir de los datos (sondeo + ajuste)
   const [keywords, setKeywords] = useState("");
   const [method, setMethod] = useState("kmeans");
+  const [background, setBackground] = useState(false);
   const [nTopics, setNTopics] = useState("4");
   const [nSubtopics, setNSubtopics] = useState("2");
   // 1 nivel: con el plan gratuito de Groq, 2 niveles tarda ~4 min (cerca del corte de Vercel)
@@ -38,6 +39,8 @@ export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps
   const [formError, setFormError] = useState<string | null>(null);
 
   const methods = options?.methods.length ? options.methods : fallbackMethods;
+  const canQueue = options?.background_methods?.includes(method);
+  const requiresQueue = canQueue && method === "bertopic";
   const canUseLlm = options?.llm_available === true;
   const useLlm = canUseLlm && (llmChoice ?? true);
   const models = options?.llm_models?.length
@@ -87,6 +90,7 @@ export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps
       use_llm: useLlm,
       model: useLlm && selectedModel ? selectedModel : null,
       evaluate,
+      background: Boolean(canQueue && (requiresQueue || background)),
     });
   }
 
@@ -198,6 +202,20 @@ export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps
                 ))}
               </select>
             </div>
+
+            {canQueue && (
+              <label className="llm-choice">
+                <span className="toggle-wrap">
+                  <input type="checkbox" checked={Boolean(requiresQueue || background)}
+                    onChange={(event) => setBackground(event.target.checked)} disabled={requiresQueue || isRunning} />
+                  <span className="toggle-track" aria-hidden="true" />
+                </span>
+                <span className="llm-copy">
+                  <strong>Ejecutar en segundo plano</strong>
+                  <span>Seguí el avance en el historial.</span>
+                </span>
+              </label>
+            )}
 
             <div className="field-block">
               <label htmlFor="depth">Profundidad</label>

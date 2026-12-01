@@ -5,7 +5,7 @@ mientras avanza), y al terminar se completa con tópicos, asignaciones y métric
 como `failed` con el error.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import (
@@ -22,8 +22,18 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session
 
-from foco_social.db.models import AssignmentRow, MonitoringSessionRow, Run, SpanRow, TopicRow
+from foco_social.db.models import (
+    AnalysisWorkerRow,
+    AssignmentRow,
+    MonitoringSessionRow,
+    Run,
+    SpanRow,
+    TopicRow,
+)
 from foco_social.runner import AnalysisResult
+
+WORKER_TTL = timedelta(seconds=45)
+ACTIVE_RUN_STATUSES = ("queued", "running")
 
 
 class RunStore:
@@ -41,6 +51,8 @@ class RunStore:
         params: dict[str, Any],
         user_id: str | None = None,
         user_email: str | None = None,
+        *,
+        queued: bool = False,
     ) -> None:
         with Session(self.engine) as session, session.begin():
             session.add(
@@ -48,7 +60,7 @@ class RunStore:
                     id=run_id,
                     user_id=user_id,
                     user_email=user_email,
-                    status="running",
+                    status="queued" if queued else "running",
                     theme=theme,
                     method=method,
                     llm_model=llm_model,
@@ -60,13 +72,18 @@ class RunStore:
             )
 
     def finish_run(
-        self, run_id: str, result: AnalysisResult, metrics: dict[str, Any] | None
-    ) -> None:
+        self,
+        run_id: str,
+        result: AnalysisResult,
+        metrics: dict[str, Any] | None,
+        *,
+        worker_id: str | None = None,
+    ) -> bool:
         frame = result.assignments_frame()
         with Session(self.engine) as session, session.begin():
-            session.execute(
+            saved = session.execute(
                 update(Run)
-                .where(Run.id == run_id)
+                .where(*_active_run(run_id, worker_id))
                 .values(
                     status=result.stats.get("status", "succeeded"),
                     keywords=result.keywords,
@@ -78,6 +95,8 @@ class RunStore:
                     finished_at=_now(),
                 )
             )
+            if saved.rowcount != 1:
+                return False
             if result.topics:
                 session.execute(
                     insert(TopicRow),
@@ -92,14 +111,92 @@ class RunStore:
                         for r in frame.itertuples(index=False)
                     ],
                 )  # fmt: skip
+            return True
 
-    def fail_run(self, run_id: str, error: str) -> None:
+    def fail_run(self, run_id: str, error: str, *, worker_id: str | None = None) -> None:
         with Session(self.engine) as session, session.begin():
             session.execute(
                 update(Run)
-                .where(Run.id == run_id)
+                .where(*_active_run(run_id, worker_id))
                 .values(status="failed", error=error[:2000], finished_at=_now())
             )
+
+    def heartbeat(self, worker_id: str, methods: list[str]) -> None:
+        with Session(self.engine) as session, session.begin():
+            session.merge(AnalysisWorkerRow(id=worker_id, seen_at=_now(), methods=methods))
+
+    def worker_methods(self) -> set[str]:
+        with Session(self.engine) as session:
+            methods = session.scalars(
+                select(AnalysisWorkerRow.methods).where(
+                    AnalysisWorkerRow.seen_at >= _now() - WORKER_TTL
+                )
+            )
+            return {method for group in methods for method in group}
+
+    def retire_worker(self, worker_id: str) -> None:
+        with Session(self.engine) as session, session.begin():
+            session.execute(delete(AnalysisWorkerRow).where(AnalysisWorkerRow.id == worker_id))
+
+    def expire_worker_runs(self, run_id: str | None = None) -> None:
+        deadline = _now() - WORKER_TTL
+        fresh_workers = select(AnalysisWorkerRow.id).where(AnalysisWorkerRow.seen_at >= deadline)
+        owner = Run.stats["_worker"].as_string()
+        stale = update(Run).where(
+            Run.status == "running", owner.is_not(None), owner.not_in(fresh_workers)
+        )
+        if run_id is not None:
+            stale = stale.where(Run.id == run_id)
+        with Session(self.engine) as session, session.begin():
+            session.execute(
+                stale.values(
+                    status="failed",
+                    error="El worker se desconectó durante la ejecución.",
+                    finished_at=_now(),
+                )
+            )
+            if run_id is None:
+                session.execute(
+                    delete(AnalysisWorkerRow).where(AnalysisWorkerRow.seen_at < deadline)
+                )
+
+    def claim_run(self, worker_id: str, methods: list[str]) -> dict[str, Any] | None:
+        with Session(self.engine) as session, session.begin():
+            candidate = (
+                session.execute(
+                    select(Run.id, Run.params, Run.llm_model)
+                    .where(Run.status == "queued", Run.method.in_(methods))
+                    .order_by(Run.created_at, Run.id)
+                    .limit(1)
+                )
+                .mappings()
+                .first()
+            )
+            if candidate is None:
+                return None
+            claimed = session.execute(
+                update(Run)
+                .where(Run.id == candidate["id"], Run.status == "queued")
+                .values(status="running", stats={"_worker": worker_id})
+            )
+            return dict(candidate) if claimed.rowcount == 1 else None
+
+    def worker_owns_run(self, run_id: str, worker_id: str) -> bool:
+        with Session(self.engine) as session:
+            return session.scalar(select(Run.id).where(*_active_run(run_id, worker_id))) is not None
+
+    def cancel_run(self, run_id: str) -> bool:
+        with Session(self.engine) as session, session.begin():
+            cancelled = session.execute(
+                update(Run)
+                .where(
+                    Run.id == run_id,
+                    Run.status.in_(ACTIVE_RUN_STATUSES),
+                    Run.params["background"].as_boolean().is_(True),
+                )
+                .values(status="cancelled", finished_at=_now())
+            )
+            return cancelled.rowcount == 1
 
     def add_span(self, span: dict[str, Any]) -> None:
         row = {
@@ -215,7 +312,7 @@ class RunStore:
                 **_run_summary(run),
                 "params": run.params,
                 "keyword_plan": run.keyword_plan,
-                "stats": run.stats,
+                "stats": {key: value for key, value in run.stats.items() if key != "_worker"},
                 "metrics": run.metrics,
                 "error": run.error,
                 "topics": topic_list,
@@ -245,6 +342,15 @@ class RunStore:
 # --- Auxiliares -------------------------------------------------------------------
 
 
+def _active_run(run_id: str, worker_id: str | None):
+    owner = Run.stats["_worker"].as_string()
+    return (
+        Run.id == run_id,
+        Run.status == "running",
+        owner == worker_id if worker_id else owner.is_(None),
+    )
+
+
 def _run_summary(run: Run) -> dict[str, Any]:
     return {
         "id": run.id,
@@ -259,6 +365,7 @@ def _run_summary(run: Run) -> dict[str, Any]:
         "finished_at": run.finished_at.isoformat() if run.finished_at else None,
         "n_tweets": (run.stats or {}).get("n_tweets"),
         "cost_usd": (run.stats or {}).get("cost_usd"),
+        "background": bool(run.params.get("background", False)),
     }
 
 

@@ -148,6 +148,14 @@ la fecha. Si el evento es reciente y no se puede fechar, propone una ventana rec
 horas. Los siete días quedan como valor de respaldo para monitoreo general o sin IA.
 Los períodos más largos se muestrean en ventanas de un día.
 
+Al armar el primer plan, el chat puede explorar una página de X si el mensaje indica
+un evento reciente e identifica una cuenta, un hashtag, un nombre compuesto o una sigla.
+La exploración usa una ventana corta y una solicitud como máximo, sin reintentos ni
+aprobación. Su costo estimado se incluye en el presupuesto de la sesión y se muestra
+por separado en el resumen. Los hashtags repetidos orientan las consultas del plan.
+La descarga para el análisis sigue sujeta a aprobación. Configurá
+`MONITORING_X_EXPLORATION=false` para desactivar la exploración.
+
 Para los planes en vivo con IA, el orquestador propone alternativas combinando términos
 que pueden aparecer separados o en distinto orden. Reservá comillas para frases exactas.
 En **Editar plan**, escribí una alternativa por línea. Si el piloto incluye menos de
@@ -170,6 +178,14 @@ Si la revisión propone otra búsqueda, escribí «Prepará la búsqueda sugerid
 con tus palabras en una sesión con IA. El agente muestra el nuevo plan y explica cómo
 seguir. Cada descarga requiere aprobar la propuesta correspondiente.
 
+El chat pide `Accept: text/event-stream` al enviar mensajes, turnos y decisiones.
+SSE entrega fragmentos de texto visible (`text_delta`), la confirmación de guardado
+(`final`) o un error de la operación (`error`). Después del cierre, la interfaz
+recupera el estado de la sesión. Los clientes JSON pueden seguir usando los mismos
+endpoints. Si se corta la conexión, la interfaz consulta la sesión y conserva el ID
+del turno para un eventual reintento. Cuando hay un tope explícito de gasto, el chat
+usa el texto validado que ya produjo el orquestador, sin otra llamada de narración.
+
 La espera de aprobación se guarda como estado en la base y no mantiene una petición
 abierta. La aprobación reclama la propuesta de forma atómica antes de lanzar el grafo
 actual. Repetir una aprobación devuelve el estado guardado. La ejecución del piloto
@@ -179,6 +195,12 @@ recuperación de operaciones en curso queda para el worker.
 
 ### `GET /api/health`
 `{"status": "ok", "version": "0.1.0"}`
+
+Análisis rápido admite `background: true` en `POST /api/runs` cuando el método figura
+en `background_methods` de `/api/options`. La API devuelve HTTP 202 con el ID para
+seguir la corrida en `GET /api/runs/{id}` y consultar su traza. Para cancelar, el
+propietario usa `POST /api/runs/{id}/cancel`. La ejecución síncrona de K-means y LDA
+sigue disponible. [Configuración del worker](worker.md)
 
 ### `GET /api/options`
 Lo que la interfaz puede ofrecer:

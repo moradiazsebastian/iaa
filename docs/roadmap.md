@@ -23,7 +23,7 @@ Fase 2  Calidad del agente│            ▼
 | 1. Observabilidad | A | M | ✅ hecha |
 | 2. Calidad del agente | A | M | parcial, falta validación comparativa |
 | 3. Base de datos y usuarios | B | L | ✅ hecha |
-| 4. Worker para BERTopic y corridas largas | B | M | pendiente |
+| 4. Worker para BERTopic y corridas largas | B | M | BERTopic probado en el worker local, falta desplegar |
 | 5. Interacción con el LLM | B | L | ciclo de monitoreo integrado, quedan otras acciones |
 | 6. Operación | — | S, continua | pendiente |
 
@@ -124,15 +124,16 @@ Historial de corridas con su traza, visible en la web, solo para el equipo. Deta
 
 ## Fase 4: worker para BERTopic y corridas largas · Línea B
 
-**Objetivo:** usar BERTopic y correr análisis de más de 300 s desde la web. Vercel limita
-cada función a 500 MB y 300 s, y BERTopic no entra.
+**Objetivo:** usar BERTopic y correr análisis de más de 300 s desde la web. La función de
+la API está configurada para 300 s. El worker lleva las dependencias de BERTopic en
+una imagen aparte.
 
 | Paso | Qué |
 |---|---|
-| 4.1 | `Dockerfile`: el mismo repo con `.[bertopic]`, torch solo para CPU y el modelo de embeddings incluido en la imagen. |
-| 4.2 | Desplegar en Cloud Run: 2 vCPU y 4 GB, 1 o 2 instancias como máximo, alerta de presupuesto. Secretos: la clave del LLM y la conexión a la base. |
-| 4.3 | **Corridas en segundo plano:** `POST /api/runs` crea la corrida como `queued` y se la pasa al worker. El worker escribe el avance y la traza en Supabase, y la web consulta el estado. Vercel y el worker se autentican con un secreto compartido. |
-| 4.4 | BERTopic aparece en el formulario cuando el worker lo informa en `/api/options`. |
+| 4.1 ◐ | `Dockerfile.worker` define la imagen con BERTopic, PyTorch para CPU y el modelo de embeddings. Falta construirla y validarla. |
+| 4.2 | Desplegar un worker pool en Cloud Run con una instancia, 2 vCPU, 4 GB y alerta de presupuesto. Aplicar la revisión `0007` y habilitar la cola en la API. |
+| 4.3 ✅ | **Corridas en segundo plano de Análisis rápido.** La API encola en Supabase. El worker reclama la corrida de forma atómica y guarda la traza. La web actualiza el estado y permite cancelarla. |
+| 4.4 ◐ | BERTopic aparece en el formulario cuando un worker activo anuncia que lo tiene disponible. Una corrida local completa procesó 200 mensajes del dataset sintético. Falta repetirla en el entorno desplegado. |
 | 4.5 | *(opcional)* Modelo abierto para la reasignación. Se decide con los resultados del paso 2.7: si `gpt-oss` por API funciona bien, no hace falta el worker para esto. |
 
 **Terminado cuando:** una corrida con BERTopic sobre los datos de Boca termina desde la
@@ -150,11 +151,11 @@ pedir por texto. Ver [guía del chat](web.md#sesiones-de-monitoreo).
 |---|---|
 | 5.1 | **Chat sobre análisis rápido (legacy).** Conversar desde el detalle de una corrida de `/api/runs` sigue pendiente. Las sesiones de monitoreo guardan los turnos en su propio estado. |
 | 5.2 ◐ | **Acciones desde el chat.** Ya permite proponer consultas y dividir tópicos. Queda renombrar o unir tópicos con historial de versiones. |
-| 5.3 ◐ | **Intervención del analista.** Ya existen aprobaciones durables por propuesta. Queda evaluar interrupciones dentro de corridas en segundo plano cuando se implemente el worker. |
+| 5.3 ◐ | **Intervención del analista.** El chat guarda aprobaciones por propuesta. Las corridas en segundo plano de Análisis rápido se pueden cancelar. Queda evaluar la interrupción de acciones del chat. |
 | 5.4 | **Valoración por tópico** (👍/👎 y comentario), guardada en una tabla `feedback`. Es el KPI de precisión del PR/FAQ. |
 | 5.5 | **Respaldo en tiempo de ejecución.** Si Decisions falla, el lote usa reglas locales. Queda evaluar el modelo estructurado como alternativa intermedia cuando alcance el presupuesto. |
-| 5.6 | **Contexto para la primera consulta.** Para casos recientes o ambiguos, medir el aporte de una exploración de una página en X. Incorporar capacidades web nativas del proveedor de orquestación cuando permitan acotar llamadas y costo. Guardar la traza, evitar duplicaciones y conservar la aprobación para la descarga del plan. |
-| 5.7 | **Streaming del texto del agente.** Agregar un flujo SSE para respuestas conversacionales y luego extenderlo a la explicación de propuestas. Validar y guardar cada propuesta antes de exponer sus controles. Verificar reconexión, deduplicación y streaming real a través de Vercel. |
+| 5.6 ◐ | **Contexto para la primera consulta.** El chat explora una página en X ante un evento reciente con una entidad identificable, dentro del presupuesto de la sesión. Queda medir el aporte sobre eventos etiquetados. |
+| 5.7 ◐ | **Streaming del texto del agente.** SSE transmite respuestas conversacionales, la explicación del primer plan y la autorrevisión cuando hay margen sin un tope explícito de costo. Los controles aparecen con el estado persistido. Queda verificar la entrega progresiva a través de Vercel. |
 
 **Terminado cuando:** un analista ajusta las keywords antes de buscar, conversa sobre el
 resultado, une dos tópicos desde el chat y deja su valoración, y todo queda en la traza y en

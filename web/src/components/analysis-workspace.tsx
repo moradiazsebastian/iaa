@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import { Activity, ArrowUpRight, CircleAlert } from "lucide-react";
 import { AnalysisForm } from "@/components/analysis-form";
@@ -11,6 +12,7 @@ import { createAnalysis, errorMessage, fetchAnalysisOptions, newRunId } from "@/
 import type { AnalysisRequest, AnalysisResult } from "@/lib/types";
 
 export function AnalysisWorkspace() {
+  const router = useRouter();
   const { data: options, error: optionsError, mutate: refreshOptions } = useSWR(
     "/api/options",
     fetchAnalysisOptions,
@@ -33,6 +35,10 @@ export function AnalysisWorkspace() {
 
     try {
       const nextResult = await createAnalysis({ ...request, run_id: runId });
+      if ("status" in nextResult) {
+        router.push(`/corridas/${encodeURIComponent(nextResult.run_id)}`);
+        return;
+      }
       setResult(nextResult);
       setActiveView("topics");
     } catch (error) {

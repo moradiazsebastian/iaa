@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     )
     groq_api_key: str | None = None  # LLM_PROVIDER=groq (API compatible con OpenAI)
     twitterapi_io_api_key: SecretStr | None = None
+    monitoring_x_exploration: bool = True
     twitterapi_io_min_request_interval_s: float = Field(
         DEFAULT_TWITTERAPI_REQUEST_INTERVAL_S, ge=0.05, le=25
     )
@@ -66,6 +67,8 @@ class Settings(BaseSettings):
     database_url: str | None = Field(
         default=None, validation_alias=AliasChoices("DATABASE_URL", "POSTGRES_URL")
     )
+    analysis_worker_enabled: bool = False
+    analysis_worker_max_seconds: int = Field(3600, ge=60, le=86400)
 
     # Login con Supabase Auth (ver auth.py). Con alguna de las dos primeras, la API pide login.
     supabase_url: str | None = Field(

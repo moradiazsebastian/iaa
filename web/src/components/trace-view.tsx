@@ -28,9 +28,9 @@ const tracePath = (runId: string) => `/api/runs/${encodeURIComponent(runId)}/tra
 const isFinished = (trace?: Trace) => !!trace && trace.summary.status !== "incompleta";
 
 /** Ejecución paso a paso de una corrida. Se actualiza sola mientras la corrida sigue. */
-export function TraceView({ runId }: { runId: string }) {
+export function TraceView({ runId, active }: { runId: string; active?: boolean }) {
   const { data, error, isLoading } = useSWR(tracePath(runId), fetchTrace, {
-    refreshInterval: (latest) => (isFinished(latest) ? 0 : 2000),
+    refreshInterval: (latest) => (active === false || isFinished(latest) ? 0 : 2000),
     revalidateOnFocus: false,
   });
 
