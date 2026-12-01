@@ -130,8 +130,8 @@ una imagen aparte.
 
 | Paso | Qué |
 |---|---|
-| 4.1 ◐ | `Dockerfile.worker` define la imagen con BERTopic, PyTorch para CPU y el modelo de embeddings. Falta construirla y validarla. |
-| 4.2 | Desplegar un worker pool en Cloud Run con una instancia, 2 vCPU, 4 GB y alerta de presupuesto. Aplicar la revisión `0007` y habilitar la cola en la API. |
+| 4.1 ✅ | `Dockerfile.worker` incluye BERTopic, PyTorch para CPU y el modelo de embeddings. La imagen construida completó una corrida de prueba sin acceso a la red. |
+| 4.2 ◐ | Supabase está en `0007` con RLS. Cloud Run ejecuta una instancia del worker y Supabase recibe su señal con K-means, LDA y BERTopic. Queda habilitar la cola en la API y probar una corrida desde la web de producción. |
 | 4.3 ✅ | **Corridas en segundo plano de Análisis rápido.** La API encola en Supabase. El worker reclama la corrida de forma atómica y guarda la traza. La web actualiza el estado y permite cancelarla. |
 | 4.4 ◐ | BERTopic aparece en el formulario cuando un worker activo anuncia que lo tiene disponible. Una corrida local completa procesó 200 mensajes del dataset sintético. Falta repetirla en el entorno desplegado. |
 | 4.5 | *(opcional)* Modelo abierto para la reasignación. Se decide con los resultados del paso 2.7: si `gpt-oss` por API funciona bien, no hace falta el worker para esto. |

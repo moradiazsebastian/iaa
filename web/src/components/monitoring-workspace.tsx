@@ -7,7 +7,7 @@ import {
 } from "@assistant-ui/react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { ArrowDown, ArrowUp, CircleAlert, Clock3 } from "lucide-react";
 import { FocoMark } from "@/components/app-shell";
 import { AssignmentTable } from "@/components/assignment-table";
@@ -21,7 +21,7 @@ import {
   type AnalysisRequest, type Classifier, type FollowupRequest, type LiveCoverage, type MonitoringSession, type MonitoringSummary, type PilotResult, type RecordedDecision,
 } from "@/lib/monitoring";
 import { monitoringRefreshInterval, monitoringStatus, type MonitoringAction } from "@/lib/monitoring-status";
-import { monitoringTurns } from "@/lib/monitoring-thread";
+import { initialPlanReplyId, monitoringTurns } from "@/lib/monitoring-thread";
 
 function monitoringError(error: unknown) {
   if (error instanceof ApiError && error.status === 422) return "Revisá los datos ingresados.";
@@ -52,6 +52,7 @@ export function StartMonitoring() {
 
 function NewMonitoringSession() {
   const router = useRouter();
+  const { mutate: cacheSession } = useSWRConfig();
   const { data: options, error: optionsError, mutate } = useSWR("/api/options", fetchAnalysisOptions, {
     shouldRetryOnError: false,
   });
@@ -75,7 +76,8 @@ function NewMonitoringSession() {
     let session: MonitoringSession | null = null;
     try {
       session = await createSession();
-      await sendSituation(session.id, content, null, (text) => setStreamText((current) => current + text));
+      const saved = await sendSituation(session.id, content, null, (text) => setStreamText((current) => current + text));
+      await cacheSession(sessionPath(session.id), saved, { revalidate: false });
       const destination = `/monitoreo/${encodeURIComponent(session.id)}`;
       startNavigation(() => router.push(destination));
       return true;
@@ -248,9 +250,9 @@ export function MonitoringWorkspace() {
     if (pendingTurn && !turns.some((turn) => turn.id === `turn-user-${pendingTurn.id}`)) {
       turns.push({ kind: "message", id: `turn-user-${pendingTurn.id}`, content: pendingTurn.content });
     }
-    const replyId = pendingTurn ? `turn-reply-${pendingTurn.id}` : "streaming-reply";
+    const replyId = pendingTurn ? `turn-reply-${pendingTurn.id}`
+      : action === "planning" ? initialPlanReplyId : "streaming-reply";
     const committed = turns.some((turn) => turn.id === replyId)
-      || (action === "planning" && session?.initial_narration === streamText.trim())
       || (session?.status === "completed" && session.review?.narration === streamText.trim());
     if (streamText && !committed) turns.push({ kind: "reply", id: replyId, content: streamText });
     return {
@@ -381,7 +383,7 @@ export function MonitoringWorkspace() {
             }
             const pending = turn.current && !session.pending_analysis && session.status === "awaiting_approval";
             const widget = (
-              <MonitoringProposal proposal={turn.proposal} pending={pending} busy={isLocked}
+              <MonitoringProposal proposal={turn.proposal} pending={pending} busy={isLocked} narrated={turn.narrated}
                 onDecision={(decision) => update(
                   () => resolveProposal(id, decision, appendText), decision.action === "approve" ? "running" : "saving",
                 )}
@@ -393,9 +395,6 @@ export function MonitoringWorkspace() {
                   <summary>{turn.replaced ? "Plan reemplazado" : "Ver plan anterior"} · {turn.proposal.scope.theme}</summary>
                   {widget}
                 </details>}
-                {turn.proposal.id === session.initial_plan_id && session.initial_narration && (
-                  <p className="chat-followup">{session.initial_narration}</p>
-                )}
               </FocoTurn></MessagePrimitive.Root>
             );
           }}</ThreadPrimitive.Messages>
