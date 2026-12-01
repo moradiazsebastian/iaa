@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import numpy as np
 from pydantic import (
     AwareDatetime,
     BaseModel,
@@ -25,7 +26,7 @@ from pydantic import (
 from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
-from foco_social.analysis_tools import NoTweetsFound
+from foco_social.analysis_tools import MIN_TWEETS_TO_GROUP, NoTweetsFound, search_tweets
 from foco_social.config import Settings
 from foco_social.db import RunStore
 from foco_social.db.models import MonitoringSessionRow
@@ -67,6 +68,7 @@ from foco_social.sources.twitterapi import (
     TwitterApiSource,
     compile_search,
 )
+from foco_social.topic_models import TopicFit
 from foco_social.trace_view import summarize_trace
 from foco_social.tweet_analysis import (
     BATCH_SIZE,
@@ -86,10 +88,12 @@ Status = Literal[
 ]
 Source = Literal["dataset", "twitterapi"]
 TopicBackend = Literal["kmeans", "bertopic", "bertopic_worker"]
-MONITORING_BERTOPIC = "monitoring_bertopic"
-MONITORING_BERTOPIC_LIVE = "monitoring_bertopic_live"
+MONITORING_BERTOPIC = "monitoring_bertopic_fit"
 ExecutionStep = Literal[
     "queued",
+    "queued_grouping",
+    "grouped",
+    "labeling",
     "preparing_search",
     "exploring_x",
     "downloading",
@@ -485,10 +489,38 @@ class PreviousPilot(BaseModel):
     review: SearchReview | None = None
 
 
+class GroupingCorpus(BaseModel):
+    tweets: list[Tweet]
+    reviews: list[TweetReview]
+    coverage: Coverage | None
+    live_coverage: LiveCoverage | None
+    trace_spans: list[dict]
+
+    def search(self, keywords, since=None, until=None, limit=1000) -> list[Tweet]:
+        return self.tweets[:limit]
+
+
+class GroupingFit(BaseModel):
+    labels: list[int]
+    confidence: list[float]
+    sublabels: list[int] | None
+
+    def as_fit(self) -> TopicFit:
+        return TopicFit(
+            labels=np.asarray(self.labels),
+            confidence=np.asarray(self.confidence),
+            sublabels=None if self.sublabels is None else np.asarray(self.sublabels),
+        )
+
+
 class MonitoringJob(BaseModel):
     deadline: AwareDatetime
     claimed_by: str | None = None
     analysis_budget: float | None = None
+    corpus: GroupingCorpus | None = None
+    fit: GroupingFit | None = None
+    embedding_model: str = Settings.model_fields["embedding_model"].default
+    seed: int = 42
 
 
 class MonitoringSession(BaseModel):
@@ -750,7 +782,7 @@ class MonitoringService:
             scope,
             reason,
             select_classifier=True,
-            topic_backend=self._topic_backend(scope.source) if message.id else "kmeans",
+            topic_backend=self._topic_backend() if message.id else "kmeans",
         )
         state.initial_plan_explanation = _explain_plan(state.proposal, message.time_zone)
         if state.stream_review:
@@ -1206,7 +1238,7 @@ class MonitoringService:
         self._prepare_backend(state, proposal)
         state.decisions.append(record)
         state.status = "running"
-        state.execution_step = "queued" if state.worker_job else "preparing_search"
+        state.execution_step = "preparing_search"
         # Reclamar la propuesta antes de ejecutar evita repetir la búsqueda ante reintentos HTTP.
         try:
             revision = self.store.save(state, revision)
@@ -1215,8 +1247,6 @@ class MonitoringService:
             if any(record.decision == decision for record in latest.decisions):
                 return latest
             raise
-        if state.worker_job:
-            return state
         return self._finish_search(state, revision, proposal)
 
     def _finish_search(
@@ -1225,7 +1255,11 @@ class MonitoringService:
         progress = _ExecutionProgress(self.store, state, revision)
         with progress.track():
             try:
-                state.result = self._execute(state, proposal)
+                result = self._execute(state, proposal)
+                if result is None:
+                    progress.report("queued_grouping")
+                    return state
+                state.result = result
                 failed = state.result.stats.get("status") in {"source_error", "analysis_error"}
                 state.review = (
                     self._review_search(state, proposal, state.result)
@@ -1243,6 +1277,38 @@ class MonitoringService:
         state.worker_job = None
         self.store.save(state, progress.revision)
         return state
+
+    def resume_grouping(self, session_id: str) -> MonitoringSession:
+        state, revision = self.store.load(session_id)
+        job, proposal = state.worker_job, state.proposal
+        if (
+            state.status != "running"
+            or state.execution_step != "grouped"
+            or not job
+            or not job.corpus
+            or not job.fit
+            or not proposal
+        ):
+            return state
+        state.execution_step = "labeling"
+        job.deadline = datetime.now(timezone.utc) + timedelta(
+            seconds=self.settings.analysis_worker_max_seconds
+        )
+        try:
+            revision = self.store.save(state, revision)
+        except SessionConflict:
+            return self.store.load(session_id)[0]
+        if state.pending_analysis and state.result:
+            return self._finish_analysis(
+                state,
+                revision,
+                proposal,
+                state.result,
+                state.pending_analysis,
+                state.decisions[-1].resolved_at,
+                job.analysis_budget,
+            )
+        return self._finish_search(state, revision, proposal)
 
     def _review_search(
         self, state: MonitoringSession, proposal: Proposal, result: PilotResult
@@ -1360,11 +1426,10 @@ class MonitoringService:
             updates["llm_provider"] = "none"
         return self.settings.model_copy(update=updates)
 
-    def _topic_backend(self, source: Source) -> TopicBackend:
-        capability = MONITORING_BERTOPIC_LIVE if source == "twitterapi" else MONITORING_BERTOPIC
+    def _topic_backend(self) -> TopicBackend:
         if (
             self.settings.analysis_worker_enabled
-            and capability in RunStore(self.store.engine).worker_methods()
+            and MONITORING_BERTOPIC in RunStore(self.store.engine).worker_methods()
         ):
             return "bertopic_worker"
         return "bertopic" if find_spec("bertopic") else "kmeans"
@@ -1374,7 +1439,7 @@ class MonitoringService:
     ) -> None:
         backend = proposal.topic_backend
         if backend == "bertopic_worker":
-            if self._topic_backend(proposal.scope.source) != backend:
+            if self._topic_backend() != backend:
                 raise SessionConflict(
                     "El worker de BERTopic no está disponible. Reintentá la aprobación."
                 )
@@ -1382,6 +1447,8 @@ class MonitoringService:
                 deadline=datetime.now(timezone.utc)
                 + timedelta(seconds=self.settings.analysis_worker_max_seconds),
                 analysis_budget=analysis_budget,
+                embedding_model=self.settings.embedding_model,
+                seed=self.settings.seed,
             )
         elif backend == "bertopic" and not find_spec("bertopic"):
             raise SessionConflict("BERTopic no está disponible. Volvé a preparar el plan.")
@@ -1436,11 +1503,7 @@ class MonitoringService:
             state.decisions.append(record)
             state.status = "running"
             state.execution_step = (
-                "queued"
-                if state.worker_job
-                else "splitting"
-                if plan.scope.kind == "split_topic"
-                else "reclassifying"
+                "splitting" if plan.scope.kind == "split_topic" else "reclassifying"
             )
             try:
                 revision = self.store.save(state, revision)
@@ -1449,8 +1512,6 @@ class MonitoringService:
                 if any(record.decision == decision for record in latest.decisions):
                     return latest
                 raise
-            if state.worker_job:
-                return state
             return self._finish_analysis(state, revision, search, result, plan, now, budget)
 
     def _finish_analysis(
@@ -1468,6 +1529,9 @@ class MonitoringService:
             execution, updated = self._execute_analysis(
                 state, search, result, plan, now, max_cost_usd=budget
             )
+            if execution is None:
+                progress.report("queued_grouping")
+                return state
             state.analysis_executions.append(execution)
             if updated is not None:
                 state.result = updated
@@ -1490,7 +1554,7 @@ class MonitoringService:
         created_at: datetime,
         *,
         max_cost_usd: float | None,
-    ) -> tuple[AnalysisExecution, PilotResult | None]:
+    ) -> tuple[AnalysisExecution | None, PilotResult | None]:
         settings = self._run_settings(state).model_copy(update={"max_cost_usd": max_cost_usd})
         scope = plan.scope
         sink = MemorySink()
@@ -1532,6 +1596,10 @@ class MonitoringService:
                 classified = self._execute(
                     state, revised_search, saved_result=result, sink=sink, settings=settings
                 )
+                if classified is None:
+                    return None, None
+                if classified.stats["status"] == "analysis_error":
+                    raise SessionConflict("No se pudieron reconstruir los tópicos.")
                 updated = result.new_topic_version(
                     classified.topics, classified.assignments, plan.id, search.id
                 )
@@ -1662,7 +1730,7 @@ class MonitoringService:
         settings = self._run_settings(state)
         if topic_backend is None:
             from_chat = state.opening_turns or (state.messages and state.messages[0].id)
-            topic_backend = self._topic_backend(scope.source) if from_chat else "kmeans"
+            topic_backend = self._topic_backend() if from_chat else "kmeans"
         live_search = None
         if scope.source == "twitterapi":
             if not settings.twitterapi_io_api_key:
@@ -1742,28 +1810,15 @@ class MonitoringService:
             topic_backend=topic_backend,
         )
 
-    def _execute(
+    def _execution_source(
         self,
         state: MonitoringSession,
         proposal: Proposal,
-        *,
-        saved_result: PilotResult | None = None,
-        sink: MemorySink | None = None,
-        settings: Settings | None = None,
-    ) -> PilotResult:
-        sink = sink or MemorySink()
+        llm: LLM,
+        settings: Settings,
+        saved_result: PilotResult | None,
+    ) -> tuple[ReviewedSource, TwitterApiSource | None]:
         scope = proposal.scope
-        if settings is None:
-            reserved = proposal.live_search.max_cost_usd if proposal.live_search else 0
-            settings = self._run_settings(state).model_copy(
-                update={
-                    "max_cost_usd": self._remaining_cost(state, reserved),
-                    "topic_model": "bertopic"
-                    if proposal.topic_backend in {"bertopic", "bertopic_worker"}
-                    else "kmeans",
-                }
-            )
-        llm = LLM(settings)
         provider = (
             resolve_route(settings, "classify_tweets").provider
             if scope.classification != "local"
@@ -1816,6 +1871,39 @@ class MonitoringService:
                 if review.relevance_source == "model"
             },
         )
+        return source, live_source
+
+    def _execute(
+        self,
+        state: MonitoringSession,
+        proposal: Proposal,
+        *,
+        saved_result: PilotResult | None = None,
+        sink: MemorySink | None = None,
+        settings: Settings | None = None,
+    ) -> PilotResult | None:
+        sink = sink or MemorySink()
+        scope = proposal.scope
+        if settings is None:
+            reserved = proposal.live_search.max_cost_usd if proposal.live_search else 0
+            settings = self._run_settings(state).model_copy(
+                update={
+                    "max_cost_usd": self._remaining_cost(state, reserved),
+                    "topic_model": "bertopic"
+                    if proposal.topic_backend in {"bertopic", "bertopic_worker"}
+                    else "kmeans",
+                }
+            )
+        llm = LLM(settings)
+        job = state.worker_job
+        prepared = job.corpus if job else None
+        if prepared is None:
+            source, live_source = self._execution_source(
+                state, proposal, llm, settings, saved_result
+            )
+        else:
+            source, live_source = prepared, None
+            sink.spans.extend(prepared.trace_spans)
         previous_ids = (
             {review.id for pilot in state.previous_pilots for review in pilot.result.tweet_reviews}
             if live_source is not None
@@ -1823,6 +1911,8 @@ class MonitoringService:
         )
 
         def live_coverage() -> LiveCoverage | None:
+            if prepared is not None:
+                return prepared.live_coverage
             if live_source is None:
                 return None
             return live_source.record_relevance(
@@ -1832,6 +1922,43 @@ class MonitoringService:
         topics = []
         assignments = []
         try:
+            if job and prepared is None:
+                tracer = Tracer(
+                    proposal.id,
+                    sink,
+                    prices=settings.llm_prices,
+                    max_cost_usd=settings.max_cost_usd,
+                )
+                with use_tracer(tracer), tracer.span("retrieve", "node"):
+                    retrieved = search_tweets(
+                        source,
+                        scope.keywords,
+                        since=scope.since,
+                        until=scope.until,
+                        limit=scope.max_tweets,
+                    )
+                if not retrieved.tweets:
+                    raise NoTweetsFound("No hay mensajes para agrupar.")
+                prepared = GroupingCorpus(
+                    tweets=retrieved.tweets,
+                    reviews=source.reviews,
+                    coverage=source.coverage,
+                    live_coverage=live_coverage(),
+                    trace_spans=_public_spans(sink.spans),
+                )
+                source = prepared
+                if len(prepared.tweets) >= MIN_TWEETS_TO_GROUP:
+                    job.corpus = prepared
+                    return None
+            if prepared is not None and settings.max_cost_usd is not None:
+                consumed = summarize_trace(sink.spans)
+                remaining = (
+                    max(0, round(settings.max_cost_usd - consumed["cost_usd"], 6))
+                    if consumed["cost_complete"]
+                    else 0
+                )
+                settings = settings.model_copy(update={"max_cost_usd": remaining})
+
             result = run_analysis(
                 settings,
                 theme=scope.theme,
@@ -1845,6 +1972,7 @@ class MonitoringService:
                 run_id=proposal.id,
                 llm=llm,
                 source=source,
+                prepared_fit=job.fit.as_fit() if job and job.fit else None,
             )
         except NoTweetsFound:
             status = "no_relevant" if source.reviews else "no_matches"
@@ -1854,14 +1982,18 @@ class MonitoringService:
                 status = "incomplete_search"
             stats = {"n_tweets": 0, "status": status}
         except Exception:
-            if live_source is None or not live_source.coverage.requests:
+            saved_coverage = live_coverage()
+            if prepared is None and (saved_coverage is None or not saved_coverage.requests):
                 if saved_result is None and sink.spans:
                     trace = summarize_trace(sink.spans)
                     trace.pop("errors", None)
                     state.orchestration_traces.append({"kind": "failed_search", **trace})
                 raise
-            log.exception("El análisis falló después de iniciar la descarga de %s", proposal.id)
-            stats = {"n_tweets": live_source.coverage.unique, "status": "analysis_error"}
+            log.exception("El análisis del corpus falló para %s", proposal.id)
+            stats = {
+                "n_tweets": len(prepared.tweets) if prepared else saved_coverage.unique,
+                "status": "analysis_error",
+            }
         else:
             stats = result.stats
             topics = result.topics
@@ -1869,6 +2001,19 @@ class MonitoringService:
         summary = summarize_trace(sink.spans)
         summary.pop("errors", None)
         summary["status"] = stats["status"]
+        if prepared is not None:
+            stats.update(
+                {
+                    key: summary[key]
+                    for key in (
+                        "llm_calls",
+                        "llm_cache_hits",
+                        "tokens_in",
+                        "tokens_out",
+                        "cost_usd",
+                    )
+                }
+            )
         return PilotResult(
             topics=topics,
             assignments=assignments,

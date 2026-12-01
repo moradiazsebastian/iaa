@@ -4,7 +4,7 @@ import type { Topic, TraceSpan, TraceSummary, TweetAssignment } from "@/lib/type
 export type Classifier = "local" | "structured" | "decisions";
 export type TweetSource = "dataset" | "twitterapi";
 export type LiveSearchClause = { mode: "all" | "phrase"; terms: string[] };
-export type ExecutionStep = "queued" | "preparing_search" | "exploring_x" | "downloading" | "classifying" | "grouping" | "reviewing" | "splitting" | "reclassifying";
+export type ExecutionStep = "queued" | "queued_grouping" | "grouped" | "labeling" | "preparing_search" | "exploring_x" | "downloading" | "classifying" | "grouping" | "reviewing" | "splitting" | "reclassifying";
 
 interface LiveQuery {
   query: string;
@@ -205,6 +205,14 @@ export interface MonitoringSummary {
 }
 
 export const sessionPath = (id: string) => `/api/sessions/${encodeURIComponent(id)}`;
+
+export async function fetchMonitoringSession(path: string) {
+  const session = await requestJson<MonitoringSession>(path);
+  if (session.status === "running" && session.execution_step === "grouped") {
+    return requestJson<MonitoringSession>(`${path}/resume-grouping`, { method: "POST" });
+  }
+  return session;
+}
 
 export function createSession() {
   return requestJson<MonitoringSession>("/api/sessions", {

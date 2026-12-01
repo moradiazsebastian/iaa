@@ -17,6 +17,7 @@ from foco_social.llm import LLM, validate_analysis_llm
 from foco_social.observability import Sink, Tracer, use_tracer
 from foco_social.schemas import KeywordPlan, Topic
 from foco_social.sources import StaticSource, TweetSource
+from foco_social.topic_models import TopicFit
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +68,7 @@ def run_analysis(
     llm: LLM | None = None,
     run_id: str | None = None,
     trace_sink: Sink | None = None,
+    prepared_fit: TopicFit | None = None,
 ) -> AnalysisResult:
     """Ejecuta el agente. Cada paso queda en la traza que recibe `trace_sink`; sin destino,
     la traza no se guarda pero las estadísticas incluyen igual tokens y costo.
@@ -78,7 +80,7 @@ def run_analysis(
     if llm is None:
         validate_analysis_llm(settings, keywords)
         llm = LLM(settings)
-    graph = build_graph(source, llm, settings)
+    graph = build_graph(source, llm, settings, prepared_fit=prepared_fit)
     tracer = Tracer(
         run_id or uuid.uuid4().hex,
         trace_sink,

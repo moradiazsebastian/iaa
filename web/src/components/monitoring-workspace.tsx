@@ -14,10 +14,10 @@ import { AssignmentTable } from "@/components/assignment-table";
 import { MonitoringProposal } from "@/components/monitoring-proposal";
 import { TopicTree } from "@/components/topic-tree";
 import { TraceTimeline } from "@/components/trace-view";
-import { ApiError, fetchAnalysisOptions, historyErrorMessage, requestJson } from "@/lib/api";
+import { ApiError, fetchAnalysisOptions, historyErrorMessage } from "@/lib/api";
 import { formatNumber, formatSeconds, formatUsd } from "@/lib/format";
 import {
-  createSession, proposeAnalysis, resolveProposal, sendFollowup, sendSituation, sessionPath,
+  createSession, fetchMonitoringSession, proposeAnalysis, resolveProposal, sendFollowup, sendSituation, sessionPath,
   type AnalysisRequest, type Classifier, type FollowupRequest, type LiveCoverage, type MonitoringSession, type MonitoringSummary, type PilotResult, type RecordedDecision,
 } from "@/lib/monitoring";
 import { monitoringRefreshInterval, monitoringStatus, type MonitoringAction } from "@/lib/monitoring-status";
@@ -203,7 +203,7 @@ export function MonitoringWorkspace() {
   const { id } = useParams<{ id: string }>();
   const [action, setAction] = useState<MonitoringAction>(null);
   const { data: session, error: loadError, mutate } = useSWR(
-    sessionPath(id), requestJson<MonitoringSession>, {
+    sessionPath(id), fetchMonitoringSession, {
       refreshInterval: (latest) => monitoringRefreshInterval(latest, action),
       shouldRetryOnError: false,
     },

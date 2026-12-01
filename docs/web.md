@@ -203,8 +203,11 @@ indique una anterior. Las cifras, los extractos y sus referencias salen del resu
 guardado en la sesión. Estas consultas se ejecutan sin aprobación.
 
 Las propuestas nuevas prefieren BERTopic. El plan muestra el método antes de la
-aprobación. En despliegues con worker compatible, la búsqueda aprobada se guarda en cola
-y el chat consulta su avance. En local, BERTopic puede ejecutarse en la API si están
+aprobación. Con un worker compatible, la API descarga y clasifica los mensajes,
+y guarda el corpus antes de encolar la agrupación. El worker guarda los grupos.
+El chat retoma el nombrado y la autorrevisión con `POST /api/sessions/{id}/resume-grouping`
+cuando la sesión está en `grouped`. La operación se reclama por revisión y se
+puede retomar al reabrir el chat sin volver a descargar. En local, BERTopic puede ejecutarse en la API si están
 instaladas las dependencias. Si al armar el plan no hay BERTopic, el plan ofrece KMeans.
 La división de un tópico existente sigue usando la herramienta de subdivisión dinámica.
 El inicio directo por API sin UUID conserva KMeans.

@@ -17,7 +17,6 @@ from foco_social.db import DatabaseSink, RunStore, get_engine
 from foco_social.llm import validate_analysis_llm
 from foco_social.monitoring import (
     MONITORING_BERTOPIC,
-    MONITORING_BERTOPIC_LIVE,
     SessionConflict,
     SessionStore,
 )
@@ -62,7 +61,7 @@ def execute_session_job(database_url: str, worker_id: str, job: dict) -> None:
         return
     try:
         if not expire_monitoring_job(store, state, revision):
-            execute_monitoring_job(store, state, revision, _settings())
+            execute_monitoring_job(store, state, revision, _settings(use_llm=False))
     except SessionConflict as exc:
         state, revision = store.load(job["id"])
         if state.worker_job and state.worker_job.claimed_by == worker_id:
@@ -151,8 +150,6 @@ def main() -> None:
     methods = ["kmeans", "lda"]
     if find_spec("bertopic"):
         methods.extend(["bertopic", MONITORING_BERTOPIC])
-        if settings.twitterapi_io_api_key:
-            methods.append(MONITORING_BERTOPIC_LIVE)
     worker_id = uuid4().hex
     stop = Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())

@@ -15,9 +15,10 @@ from foco_social.observability import BudgetExceeded, get_tracer
 from foco_social.schemas import Assignments, Topic, TopicLabels, Tweet
 from foco_social.sources import TweetSource
 from foco_social.sources.static import normalize
-from foco_social.topic_models import fit_presplit, fit_topics
+from foco_social.topic_models import TopicFit, fit_presplit, fit_topics
 
 log = logging.getLogger(__name__)
+MIN_TWEETS_TO_GROUP = 12
 
 
 class NoTweetsFound(ValueError):
@@ -83,7 +84,7 @@ class TopicClusterer:
         self,
         llm: LLM,
         settings: Settings,
-        min_tweets_to_split: int = 12,
+        min_tweets_to_split: int = MIN_TWEETS_TO_GROUP,
         samples_per_cluster: int = 8,
         ambiguous_quantile: float = 0.15,
         assign_batch_size: int = 40,
@@ -107,6 +108,7 @@ class TopicClusterer:
         total_tweets: int | None = None,
         presplit: dict[str, int] | None = None,
         min_subtopic_messages: int | None = None,
+        prepared_fit: TopicFit | None = None,
     ) -> TopicSplit | None:
         """Devuelve una división y sus asignaciones locales, o None si no se puede dividir.
 
@@ -123,23 +125,25 @@ class TopicClusterer:
         presplit = presplit or {}
         use_presplit = level > 1 and all(i in presplit for i in ids)
         method = "presplit" if use_presplit else self.settings.topic_model
-        with tracer.span(f"fit.{method}", "clustering", method=method) as span:
-            span.set_input(n_texts=len(texts), k=n_topics if n_topics is not None else "auto")
-            if use_presplit:
-                fit = fit_presplit(texts, [presplit[i] for i in ids], n_topics, self.settings)
-            elif min_subtopic_messages is not None:
-                fit = fit_topics(
-                    texts, n_topics, self.settings, min_cluster_size=min_subtopic_messages
-                )
-            else:
-                fit = fit_topics(texts, n_topics, self.settings)
-            if fit is not None:
-                _, sizes = np.unique(fit.labels, return_counts=True)
-                span.set_output(
-                    n_clusters=len(sizes),
-                    sizes=", ".join(str(s) for s in sorted(sizes, reverse=True)),
-                    zero_confidence=int((fit.confidence == 0).sum()),
-                )
+        fit = prepared_fit
+        if fit is None:
+            with tracer.span(f"fit.{method}", "clustering", method=method) as span:
+                span.set_input(n_texts=len(texts), k=n_topics if n_topics is not None else "auto")
+                if use_presplit:
+                    fit = fit_presplit(texts, [presplit[i] for i in ids], n_topics, self.settings)
+                elif min_subtopic_messages is not None:
+                    fit = fit_topics(
+                        texts, n_topics, self.settings, min_cluster_size=min_subtopic_messages
+                    )
+                else:
+                    fit = fit_topics(texts, n_topics, self.settings)
+                if fit is not None:
+                    _, sizes = np.unique(fit.labels, return_counts=True)
+                    span.set_output(
+                        n_clusters=len(sizes),
+                        sizes=", ".join(str(s) for s in sorted(sizes, reverse=True)),
+                        zero_confidence=int((fit.confidence == 0).sum()),
+                    )
         if fit is None or len(set(fit.labels.tolist())) < 2:
             tracer.event("not_split", reason="sin estructura suficiente", n_tweets=len(ids))
             return None

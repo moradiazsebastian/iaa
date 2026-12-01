@@ -6,6 +6,9 @@ type SessionStatus = Pick<MonitoringSession, "status" | "execution_step">;
 
 const executionLabels: Record<ExecutionStep, string> = {
   queued: "Esperando que se libere el worker de BERTopic…",
+  queued_grouping: "Esperando que se libere el worker de BERTopic…",
+  grouped: "Preparando los nombres de los tópicos…",
+  labeling: "Nombrando los tópicos…",
   preparing_search: "Preparando el plan de búsqueda…",
   exploring_x: "Explorando una muestra de X…",
   downloading: "Descargando mensajes de la fuente…",
