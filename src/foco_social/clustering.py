@@ -9,7 +9,7 @@ from functools import lru_cache
 import numpy as np
 from sklearn.cluster import KMeans
 from sklearn.decomposition import TruncatedSVD
-from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer, strip_accents_unicode
 from sklearn.metrics import silhouette_score
 from sklearn.preprocessing import normalize
 
@@ -22,18 +22,28 @@ para pero poco por porque que quien se sea ser si sin sobre solo son su sus tamb
 te tiene tienen todo todos tu un una uno unos usted va vamos y ya yo rt via https http co amp
 """.split()
 
+DEFAULT_SENTENCE_MODEL = "paraphrase-multilingual-MiniLM-L12-v2"
 
-def embed(texts: list[str], method: str = "tfidf", seed: int = 42) -> np.ndarray:
+
+def embed(
+    texts: list[str],
+    method: str = "tfidf",
+    seed: int = 42,
+    model_name: str = DEFAULT_SENTENCE_MODEL,
+) -> np.ndarray:
     """Devuelve una matriz (n_textos, dim) con filas de norma 1."""
     if method == "sentence-transformers":
-        # Caché por texto: los subtópicos reutilizan los embeddings del nivel anterior
-        missing = [t for t in dict.fromkeys(texts) if t not in _embedding_cache]
+        # Caché por (modelo, texto): los subtópicos reutilizan los embeddings del nivel anterior
+        missing = [t for t in dict.fromkeys(texts) if (model_name, t) not in _embedding_cache]
         if missing:
-            vectors = _sentence_model().encode(
+            # Modelos como multilingual-e5 recomiendan prefijo "passage: ", pero encode directo
+            # funciona para todos los modelos de sentence-transformers.
+            vectors = _sentence_model(model_name).encode(
                 missing, normalize_embeddings=True, show_progress_bar=False
             )
-            _embedding_cache.update(zip(missing, vectors))
-        return np.vstack([_embedding_cache[t] for t in texts])
+            for t, v in zip(missing, vectors):
+                _embedding_cache[(model_name, t)] = v
+        return np.vstack([_embedding_cache[(model_name, t)] for t in texts])
 
     vectorizer = TfidfVectorizer(
         strip_accents="unicode",
@@ -52,22 +62,26 @@ def embed(texts: list[str], method: str = "tfidf", seed: int = 42) -> np.ndarray
     return normalize(X)
 
 
-_embedding_cache: dict[str, np.ndarray] = {}
+_embedding_cache: dict[tuple[str, str], np.ndarray] = {}
 
 
-@lru_cache(maxsize=1)
-def _sentence_model():
+@lru_cache(maxsize=4)
+def _sentence_model(model_name: str = DEFAULT_SENTENCE_MODEL):
     try:
         from sentence_transformers import SentenceTransformer
     except ImportError as e:
         raise ImportError(
             'EMBEDDINGS=sentence-transformers requiere: pip install -e ".[embeddings]"'
         ) from e
-    return SentenceTransformer("paraphrase-multilingual-MiniLM-L12-v2")
+    return SentenceTransformer(model_name)
 
 
 def cluster(
-    X: np.ndarray, n_clusters: int | None = None, seed: int = 42, max_k: int = 8
+    X: np.ndarray,
+    n_clusters: int | None = None,
+    seed: int = 42,
+    max_k: int = 8,
+    min_cluster_size: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """KMeans con k fijo, o elegido por silhouette si n_clusters es None.
 
@@ -77,12 +91,19 @@ def cluster(
     n = len(np.unique(X.round(6), axis=0))
     if n_clusters is None:
         candidates = range(2, min(max_k, n - 1) + 1)
-        if not candidates:
-            return np.zeros(X.shape[0], dtype=int), normalize(X.mean(axis=0, keepdims=True))
         scored = []
         for k in candidates:
             labels = KMeans(n_clusters=k, n_init=10, random_state=seed).fit_predict(X)
-            scored.append((silhouette_score(X, labels, metric="cosine"), -k))
+            if (
+                min_cluster_size is not None
+                and np.bincount(labels, minlength=k).min() < min_cluster_size
+            ):
+                continue
+            score = silhouette_score(X, labels, metric="cosine")
+            if min_cluster_size is None or score > 0.15:
+                scored.append((score, -k))
+        if not scored:
+            return np.zeros(X.shape[0], dtype=int), normalize(X.mean(axis=0, keepdims=True))
         n_clusters = -max(scored)[1]
 
     n_clusters = max(1, min(n_clusters, n))
@@ -99,6 +120,53 @@ def assignment_margin(X: np.ndarray, centroids: np.ndarray) -> np.ndarray:
         return np.ones(X.shape[0])
     sims = np.sort(X @ centroids.T, axis=1)
     return sims[:, -1] - sims[:, -2]
+
+
+def frequent_terms(
+    texts: list[str], exclude: list[str] = (), n_terms: int = 40, min_df: int = 2
+) -> list[tuple[str, int]]:
+    """Términos (palabras y pares de palabras) en más mensajes, con su cantidad de mensajes.
+
+    Sirve para proponer keywords a partir de lo que de verdad se escribe. Omite stopwords,
+    números y los términos ya cubiertos por `exclude` (que contienen alguna keyword).
+    """
+    if len(texts) < min_df:
+        return []
+    vectorizer = CountVectorizer(
+        strip_accents="unicode",
+        lowercase=True,
+        stop_words=SPANISH_STOPWORDS,
+        ngram_range=(1, 2),
+        binary=True,
+        min_df=min_df,
+        token_pattern=r"(?u)#?\b\w\w+\b",
+    )
+    try:
+        X = vectorizer.fit_transform(texts)
+    except ValueError:  # ningún término alcanza min_df
+        return []
+    vocab = vectorizer.get_feature_names_out()
+    counts = np.asarray(X.sum(axis=0)).ravel()
+    covered = [strip_accents_unicode(k.lower()).strip() for k in exclude if k.strip()]
+    count = dict(zip(vocab.tolist(), counts.tolist()))
+    # Una palabra que solo aparece dentro de un mismo par ("julian" en "julian paredes") no
+    # aporta nada que el par no diga: queda el par.
+    redundant = {
+        word
+        for term, n in count.items()
+        if " " in term and not any(k in term for k in covered)
+        for word in term.split()
+        if count.get(word) == n
+    }
+    terms = []
+    for i in np.lexsort((vocab, -counts)):
+        term = str(vocab[i])
+        if term in redundant or term.replace(" ", "").isdigit() or any(k in term for k in covered):
+            continue
+        terms.append((term, int(counts[i])))
+        if len(terms) == n_terms:
+            break
+    return terms
 
 
 def top_terms(texts: list[str], labels: np.ndarray, n_terms: int = 5) -> dict[int, list[str]]:

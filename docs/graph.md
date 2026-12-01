@@ -39,35 +39,72 @@ Los parámetros del constructor ajustan el comportamiento:
 El tope de mensajes que revisa el LLM por nivel es `MAX_LLM_REASSIGN` (configuración).
 
 ### `plan_queries`
-Si el usuario pasó `--keywords`, no hace nada. Si no, llama a `plan_keywords(theme, llm)`:
-parte la temática por comas y le pide al LLM más keywords (`SearchPlan`). Sin LLM, usa solo la
-temática. `plan_keywords` es una función suelta para que `foco compare` calcule las keywords
-una sola vez y las comparta entre todas las celdas.
+Si el usuario pasó `--keywords`, no hace nada. Si no, llama a `plan_keywords`, que arma las
+keywords **a partir de los datos**:
+
+1. Parte la temática por comas y le pide al LLM una primera lista (tarea `plan_keywords`).
+2. **Sondeo:** busca con esa lista y con las palabras sueltas de sus frases (hasta 500 mensajes,
+   span `probe`). Las palabras sueltas importan porque los modelos grandes proponen frases
+   precisas ("encuestas electorales") que casi nunca aparecen tal cual. Cuenta cuántos mensajes
+   trajo cada keyword y saca los 40 términos más frecuentes en esos mensajes
+   (`frequent_terms` en `clustering.py`).
+3. Le pide al LLM la lista final (tarea `refine_keywords`, prompt `REFINE_SYSTEM`): conservar
+   las keywords que trajeron mensajes del tema, descartar las que no trajeron nada y sumar
+   términos frecuentes que cubran subtemas que faltaban. El evento `keywords_refined` dice qué
+   se agregó y qué se quitó.
+
+Antes de usar la lista final se limpian dos errores comunes de los modelos chicos: los guiones
+bajos pasan a espacios (`buenos_aires` → `buenos aires`) y se quitan las keywords iniciales que
+no trajeron ningún mensaje en el sondeo, aunque el LLM las haya conservado. La lista queda en
+30 keywords como máximo.
+
+Así el agente encuentra subtemas que el LLM no imaginó. En el dataset de ejemplo, con la
+temática "elecciones presidenciales", la parte de los mensajes relevantes recuperados pasó de
+8–11 % a 72–85 % con `gpt-oss-120b` (Groq), y de 40 % a 65 % con `qwen2.5:7b` (Ollama), sin
+sumar mensajes de fútbol. Detalle de cada prueba en [bitacora.md](bitacora.md).
+
+- Si el sondeo no trae mensajes, quedan las keywords de la primera lista (evento
+  `not_grounded`).
+- Con `KEYWORD_GROUNDING=false`, se usa solo la primera lista, como antes (una llamada menos
+  al LLM).
+- Sin LLM, usa solo la temática.
+
+`plan_keywords` es una función suelta para que `foco compare` calcule las keywords una sola vez
+y las comparta entre todas las celdas.
 
 ### `retrieve`
-Llama a `source.search()`. Pone a todos los mensajes en la cola como un único elemento raíz.
-Falla si no encuentra nada.
+Llama a `search_tweets()` de `analysis_tools.py`. Guarda las coincidencias por palabra clave
+y pone a todos los mensajes en la cola como un único elemento raíz. Falla si no encuentra nada.
 
 ### `split_topic`
-Toma el primer elemento de la cola y:
+Toma el primer elemento de la cola y lo pasa a `TopicClusterer.split()`. La herramienta:
 
 1. Si tiene menos de `min_tweets_to_split` mensajes, lo descarta (queda como hoja).
 2. Agrupa con `fit_topics` (el método de `TOPIC_MODEL`; ver [topic_models.md](topic_models.md)).
-   Usa `n_topics` en el nivel 1 y `n_subtopics` en los siguientes. Si BERTopic ya calculó los
+   Recibe del nodo `n_topics` en el nivel 1 y `n_subtopics` en los siguientes. Si BERTopic ya calculó los
    subtópicos de estos mensajes (`presplit`), usa `fit_presplit` en lugar de volver a ajustar.
 3. **`_label`**: el LLM nombra y describe cada cluster. Sin LLM, el nombre son los 3 términos
    principales.
 4. **`_reassign_ambiguous`**: el LLM reclasifica los mensajes con menor `confidence`: el 15%
    menos seguro, más todos los outliers (confianza 0), hasta `MAX_LLM_REASSIGN`.
-5. Numera los clusters por tamaño (el más grande es `.1`), crea los `Topic` y actualiza
-   `assignments`.
-6. Si no se llegó a `depth`, encola cada tópico nuevo para buscar sus subtópicos.
+5. Numera los clusters por tamaño (el más grande es `.1`) y devuelve los tópicos y sus miembros.
 
-### Auxiliares
+El nodo incorpora las asignaciones al estado y, si queda profundidad, encola cada tópico nuevo.
+
+### Uso directo de las herramientas
+
+`search_tweets(source, keywords, since=..., until=..., limit=...)` devuelve los tweets y
+los conteos de coincidencias en el lote. Si no hay resultados, devuelve un lote vacío.
+`TopicClusterer(llm, settings).split(tweets, theme=...)` trabaja sobre un corpus ya
+recuperado. Devuelve un nivel de tópicos, sus miembros y asignaciones, o `None` si no
+hay una división. Para abrir un tópico concreto se puede pasar su ruta, nombre, nivel
+de los nuevos tópicos y tamaño del corpus total para calcular las proporciones.
+
+### Auxiliares de `analysis_tools.py`
 - **`_sample`**: la muestra para el LLM es mitad mensajes con más interacción y mitad al
   azar, para no sesgar hacia lo viral. El azar usa una semilla derivada del `path`, así que
   es reproducible.
-- **`_format`**: cómo ve el LLM cada mensaje: `[likes, seguidores del autor] texto`.
+- **`format_tweet`**: cómo ve el LLM cada mensaje: `[likes, seguidores del autor] texto`.
 - **`_top_by_engagement`**: los mensajes de ejemplo del reporte.
 
 ## `build.py`: el armado

@@ -1,6 +1,7 @@
 """Modelos de datos del dominio y esquemas de salida estructurada del LLM."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -47,6 +48,26 @@ class Assignments(BaseModel):
 
 
 # --- Resultado del análisis ---------------------------------------------------
+
+
+class KeywordPlan(BaseModel):
+    """De dónde salieron las keywords de una corrida y cuántos mensajes trajo cada una."""
+
+    source: Literal["user", "theme", "llm", "grounded"] = Field(
+        description="user = escritas por el usuario; theme = solo la temática (sin LLM); "
+        "llm = propuestas por el LLM; grounded = propuestas y ajustadas con un sondeo"
+    )
+    proposed: list[str] = Field([], description="Primera lista: temática + propuesta del LLM")
+    probe_hits: dict[str, int] = Field(
+        {}, description="Mensajes que trajo cada keyword propuesta en el sondeo"
+    )
+    n_probe: int | None = Field(None, description="Mensajes del sondeo")
+    discarded: list[str] = Field([], description="Propuestas que no quedaron en la lista final")
+    added: list[str] = Field([], description="Keywords finales que no estaban en la propuesta")
+    final: list[str] = Field(description="Keywords con las que se buscó")
+    hits: dict[str, int] = Field(
+        {}, description="Mensajes recuperados que contienen cada keyword final"
+    )
 
 
 class Topic(BaseModel):

@@ -8,6 +8,9 @@ dependencies = [
     "langchain>=1.0",
     "langchain-core>=1.0",
     "langchain-anthropic>=1.7",
+    # Cliente compatible con OpenAI: OpenAI y Groq (el LLM de la app web)
+    "langchain-openai>=1.0",
+    "httpx>=0.27",
     "langgraph>=1.0",
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
@@ -17,20 +20,28 @@ dependencies = [
     "scikit-learn>=1.4",
     "scipy>=1.11",
     "fastapi>=0.115",  # API de la app web (src/foco_social/api.py); la CLI no la usa
+    # Base de datos de la app web (src/foco_social/db/); la CLI no la usa
+    "sqlalchemy>=2.0",
+    "psycopg[binary]>=3.2",
+    "alembic>=1.13",
+    "pyjwt[crypto]>=2.8",  # verificación del login de Supabase en la API
 ]
 
 [project.optional-dependencies]
-# Otros proveedores de LLM (se eligen con LLM_PROVIDER en .env)
-openai = ["langchain-openai>=1.0"]
+# Otros proveedores de LLM (se eligen con LLM_PROVIDER en .env). `openai` ya viene incluido;
+# el extra queda para no romper instrucciones viejas (pip install -e ".[openai]").
+openai = []
+google = ["langchain-google-genai>=4.0"]
 ollama = ["langchain-ollama>=1.0"]
 # Embeddings semánticos multilingües (descarga torch, ~1-2 GB)
 embeddings = ["sentence-transformers>=3.0"]
 # TOPIC_MODEL=bertopic (incluye los embeddings)
-bertopic = ["bertopic>=0.16", "sentence-transformers>=3.0", "umap-learn>=0.5", "pyarrow>=15.0"]
-dev = ["pytest>=8.0", "ruff>=0.6", "httpx>=0.27", "uvicorn>=0.30"]
+bertopic = ["bertopic>=0.16", "sentence-transformers>=3.0", "umap-learn>=0.5"]
+dev = ["pytest>=8.0", "ruff>=0.6", "uvicorn>=0.30"]
 
 [project.scripts]
 foco = "foco_social.cli:main"
+foco-worker = "foco_social.worker:main"
 
 [build-system]
 requires = ["hatchling"]

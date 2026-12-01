@@ -12,22 +12,44 @@ interface AnalysisFormProps {
 
 const fallbackMethods = ["kmeans", "lda"];
 
+const providerLabels: Record<string, string> = {
+  anthropic: "Anthropic",
+  groq: "Groq",
+  ollama: "Ollama",
+  openai: "OpenAI",
+};
+
 export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps) {
   const [theme, setTheme] = useState("Elecciones presidenciales");
-  const [keywords, setKeywords] = useState("debate, encuesta, fraude, voto, inflacion, candidato");
+  // Vacías: así la IA arma las keywords a partir de los datos (sondeo + ajuste)
+  const [keywords, setKeywords] = useState("");
   const [method, setMethod] = useState("kmeans");
+  const [background, setBackground] = useState(false);
   const [nTopics, setNTopics] = useState("4");
   const [nSubtopics, setNSubtopics] = useState("2");
-  const [depth, setDepth] = useState("2");
+  // 1 nivel: con el plan gratuito de Groq, 2 niveles tarda ~4 min (cerca del corte de Vercel)
+  const [depth, setDepth] = useState("1");
   const [maxTweets, setMaxTweets] = useState("2000");
   const [since, setSince] = useState("");
   const [until, setUntil] = useState("");
-  const [useLlm, setUseLlm] = useState(false);
+  // null = el usuario no lo tocó: activado si hay un proveedor de IA disponible
+  const [llmChoice, setUseLlm] = useState<boolean | null>(null);
+  const [model, setModel] = useState("");
   const [evaluate, setEvaluate] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
 
   const methods = options?.methods.length ? options.methods : fallbackMethods;
+  const canQueue = options?.background_methods?.includes(method);
+  const requiresQueue = canQueue && method === "bertopic";
   const canUseLlm = options?.llm_available === true;
+  const useLlm = canUseLlm && (llmChoice ?? true);
+  const models = options?.llm_models?.length
+    ? options.llm_models
+    : options?.llm_model
+      ? [{ id: options.llm_model, label: options.llm_model }]
+      : [];
+  const selectedModel = model || options?.llm_model || "";
+  const providerName = providerLabels[options?.llm_provider ?? ""] ?? options?.llm_provider;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -66,7 +88,9 @@ export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps
       since: since || null,
       until: until || null,
       use_llm: useLlm,
+      model: useLlm && selectedModel ? selectedModel : null,
       evaluate,
+      background: Boolean(canQueue && (requiresQueue || background)),
     });
   }
 
@@ -101,18 +125,22 @@ export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps
         </div>
 
         <div className="field-block">
-          <label htmlFor="keywords">Palabras clave</label>
+          <label htmlFor="keywords">
+            Palabras clave {useLlm && <span className="muted-note">opcional</span>}
+          </label>
           <textarea
             id="keywords"
             name="keywords"
             rows={3}
             value={keywords}
             onChange={(event) => setKeywords(event.target.value)}
-            placeholder="Separadas por coma: debate, encuesta, voto"
+            placeholder="Ej.: debate, encuesta, fraude, voto, inflación"
             aria-describedby="keywords-hint"
           />
           <p className="field-hint" id="keywords-hint">
-            Separalas con coma. La IA también puede sugerirlas.
+            {useLlm
+              ? "Si las dejás vacías, la IA las arma a partir de los mensajes. Si las escribís, se usan tal cual."
+              : "Separalas con coma. Sin IA, hace falta al menos una."}
           </p>
         </div>
 
@@ -131,12 +159,32 @@ export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps
             <strong>Refinar con IA</strong>
             <span>
               {canUseLlm
-                ? `${options?.llm_provider} · ${options?.llm_model}`
+                ? `${providerName} · ${models.find((m) => m.id === selectedModel)?.label ?? selectedModel}`
                 : "No hay un proveedor de IA disponible"}
             </span>
           </span>
           <Sparkles className="llm-sparkle" aria-hidden="true" />
         </label>
+
+        {/* Solo con "Refinar con IA" activado (useLlm ya implica que hay un proveedor) */}
+        {useLlm && models.length > 1 && (
+          <div className="field-block">
+            <label htmlFor="model">Modelo de IA</label>
+            <select
+              id="model"
+              value={selectedModel}
+              onChange={(event) => setModel(event.target.value)}
+              disabled={isRunning}
+            >
+              {models.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <p className="field-hint">Servido por {providerName}.</p>
+          </div>
+        )}
 
         <details className="advanced-options">
           <summary>
@@ -154,6 +202,20 @@ export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps
                 ))}
               </select>
             </div>
+
+            {canQueue && (
+              <label className="llm-choice">
+                <span className="toggle-wrap">
+                  <input type="checkbox" checked={Boolean(requiresQueue || background)}
+                    onChange={(event) => setBackground(event.target.checked)} disabled={requiresQueue || isRunning} />
+                  <span className="toggle-track" aria-hidden="true" />
+                </span>
+                <span className="llm-copy">
+                  <strong>Ejecutar en segundo plano</strong>
+                  <span>Seguí el avance en el historial.</span>
+                </span>
+              </label>
+            )}
 
             <div className="field-block">
               <label htmlFor="depth">Profundidad</label>
@@ -237,7 +299,11 @@ export function AnalysisForm({ options, isRunning, onSubmit }: AnalysisFormProps
           <span>{isRunning ? "Analizando conversación…" : "Iniciar análisis"}</span>
           {isRunning ? <span className="button-spinner" aria-hidden="true" /> : <ArrowRight aria-hidden="true" />}
         </button>
-        <p className="privacy-note">Los resultados se mantienen en esta sesión; no se guarda un historial.</p>
+        <p className="privacy-note">
+          {options?.history_available
+            ? "Cada análisis queda guardado en el historial del equipo."
+            : "Los resultados se mantienen en esta sesión; no se guarda un historial."}
+        </p>
       </form>
     </section>
   );

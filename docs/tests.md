@@ -12,6 +12,10 @@ ejecuta en cada push y pull request.
 | `test_metrics.py` | Particiones iguales con nombres distintos dan puntaje perfecto; `level()` recorta paths |
 | `test_topic_models.py` | KMeans y LDA devuelven un tópico y una confianza por mensaje y son determinísticos; los outliers van al tópico más cercano con confianza 0; BERTopic arma una jerarquía en la que cada subtópico pertenece a un solo tópico. Este último se saltea si BERTopic no está instalado, como en la CI |
 | `test_cli.py` | `foco compare` sin LLM escribe una fila por método y un `eval.json` por celda |
+| `test_observability.py` | El tracer: spans anidados, errores, eventos, costo y presupuesto, caché, truncado de prompts, propagación a hilos, archivo JSONL que sobrevive a un corte |
+| `test_tracing.py` | La instrumentación de punta a punta con un modelo falso que reporta tokens: árbol conectado, totales, caché, presupuesto que degrada, tope de reasignación, errores, límite de recursión y `foco trace` |
+| `test_db.py` | Migraciones iguales a los modelos, URL de Supabase, ciclo de vida de una corrida con su traza, corrida fallida, historial paginado, borrado en cascada, endpoints de historial y que una base sin migrar no frene el análisis. Corre con SQLite y, en la CI, con Postgres |
+| `test_auth.py` | Login: tokens de Supabase válidos e inválidos (vencidos, sin sesión, otra clave, sin firma, claves asimétricas), lista de emails, y en la API el login exigido, el autor de cada corrida y el borrado solo por el autor |
 | `test_api.py` | Endpoints de la API: salud, opciones, una corrida sin LLM con métricas, y los errores 503 (sin LLM), 404 (sin mensajes) y 422 (pedido inválido); además, que `api/index.py` exponga la misma app |
 
 ## `StubLLM`
