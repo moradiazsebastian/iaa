@@ -13,7 +13,7 @@ RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/wh
 
 RUN HF_HUB_DISABLE_XET=1 HF_HUB_DOWNLOAD_TIMEOUT=60 \
     python -c "from foco_social.clustering import _sentence_model; _sentence_model()"
-RUN HF_HUB_DISABLE_XET=1 HF_HUB_DOWNLOAD_TIMEOUT=60 \
+RUN HF_HUB_DISABLE_XET=1 HF_HUB_DOWNLOAD_TIMEOUT=60 NUMBA_CACHE_DIR=/tmp/numba-build \
     python -c "import runpy; from sentence_transformers import SentenceTransformer; SentenceTransformer(runpy.run_path('.agents/skills/bertopic-explorer/scripts/topic_modeling.py')['MODEL_NAME'])"
 
 ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 DATA_PATH=/app/data/sample/tweets.csv
