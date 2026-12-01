@@ -189,6 +189,13 @@ La explicación del primer plan usa la fuente, el límite y las fechas de la pro
 Se guarda en `initial_plan_explanation` y aparece en una entrada anterior al widget de búsqueda.
 Los tópicos nuevos se nombran en español aunque el corpus esté en otro idioma.
 
+El chat envía un UUID en `POST /api/sessions/{id}/messages`. El orquestador puede
+responder, pedir una aclaración o devolver el primer plan. Los turnos previos se
+guardan en `opening_turns` y el objetivo acordado se guarda en `monitoring_brief`
+para la clasificación y la revisión. Reenviar el mismo UUID con el mismo mensaje
+recupera la sesión guardada. Las solicitudes sin UUID mantienen la creación directa
+del plan. La descarga aún requiere aprobar la propuesta vigente.
+
 La espera de aprobación se guarda como estado en la base y no mantiene una petición
 abierta. La aprobación reclama la propuesta de forma atómica antes de lanzar el grafo
 actual. Repetir una aprobación devuelve el estado guardado. La ejecución del piloto

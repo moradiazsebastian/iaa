@@ -76,7 +76,7 @@ function NewMonitoringSession() {
     let session: MonitoringSession | null = null;
     try {
       session = await createSession();
-      const saved = await sendSituation(session.id, content, null, (text) => setStreamText((current) => current + text));
+      const saved = await sendSituation(session.id, crypto.randomUUID(), content, (text) => setStreamText((current) => current + text));
       await cacheSession(sessionPath(session.id), saved, { revalidate: false });
       const destination = `/monitoreo/${encodeURIComponent(session.id)}`;
       startNavigation(() => router.push(destination));
@@ -110,7 +110,7 @@ function NewMonitoringSession() {
         <header className="monitor-heading chat-intro">
           <FocoMark />
           <h1>¿Qué conversación querés entender?</h1>
-          <p>Contame qué pasó o qué tema querés analizar en X (Twitter). Te voy a mostrar el plan para que lo revises antes de buscar.</p>
+          <p>Contame qué tema querés analizar en X (Twitter) o preguntame cómo funciona. Vas a poder revisar el plan antes de buscar.</p>
         </header>
         {busy && submitted && <UserTurn>{submitted}</UserTurn>}
         {busy && streamText && <FocoTurn><p className="chat-followup">{streamText}</p></FocoTurn>}
@@ -209,9 +209,10 @@ export function MonitoringWorkspace() {
     },
   );
   const [error, setError] = useState("");
-  const [pendingTurn, setPendingTurn] = useState<FollowupRequest | null>(null);
+  const [pendingTurn, setPendingTurn] = useState<{ id: string; content: string } | null>(null);
   const [streamText, setStreamText] = useState("");
   const retry = useRef<FollowupRequest | null>(null);
+  const retryOpening = useRef<{ id: string; content: string } | null>(null);
   const locked = useRef(false);
 
   async function update(next: () => Promise<MonitoringSession>, operation: typeof action) {
@@ -278,7 +279,13 @@ export function MonitoringWorkspace() {
         return;
       }
       if (session.status === "draft" && session.use_llm) {
-        if (!(await update(() => sendSituation(id, text, null, appendText), "planning"))) runtime.thread.composer.setText(part.text);
+        const last = retryOpening.current;
+        const turn = last?.content === text ? last : { id: crypto.randomUUID(), content: text };
+        retryOpening.current = turn;
+        setPendingTurn(turn);
+        if (await update(() => sendSituation(id, turn.id, text, appendText), "planning")) retryOpening.current = null;
+        else runtime.thread.composer.setText(part.text);
+        setPendingTurn(null);
         return;
       }
       if (!mayFollowUp || !session.proposal) return;

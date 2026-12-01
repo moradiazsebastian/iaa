@@ -156,6 +156,7 @@ pedir por texto. Ver [guía del chat](web.md#sesiones-de-monitoreo).
 | 5.5 | **Respaldo en tiempo de ejecución.** Si Decisions falla, el lote usa reglas locales. Queda evaluar el modelo estructurado como alternativa intermedia cuando alcance el presupuesto. |
 | 5.6 ◐ | **Contexto para la primera consulta.** El chat explora una página en X ante un evento reciente con una entidad identificable, dentro del presupuesto de la sesión. Queda medir el aporte sobre eventos etiquetados. |
 | 5.7 ◐ | **Streaming del texto del agente.** SSE transmite respuestas conversacionales y autorrevisión cuando hay margen sin un tope explícito de costo. El primer plan muestra una explicación construida con la propuesta validada. Los controles aparecen con el estado persistido. |
+| 5.8 ✓ | **Conversación previa al plan.** El chat responde o pide una aclaración cuando corresponde. Conserva los turnos y reutiliza el objetivo acordado en el análisis. |
 
 **Terminado cuando:** un analista ajusta las keywords antes de buscar, conversa sobre el
 resultado, une dos tópicos desde el chat y deja su valoración, y todo queda en la traza y en

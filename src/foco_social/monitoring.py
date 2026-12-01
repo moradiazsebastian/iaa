@@ -46,7 +46,7 @@ from foco_social.monitoring_exploration import InitialExploration, exploration_c
 from foco_social.monitoring_stream import text_emitter
 from foco_social.monitoring_summary import MonitoringSummary, RoundEvidence, summarize_session
 from foco_social.monitoring_topics import eligible_topics, split_monitoring_topic
-from foco_social.observability import MemorySink, Tracer, use_tracer
+from foco_social.observability import BudgetExceeded, MemorySink, Tracer, use_tracer
 from foco_social.runner import run_analysis
 from foco_social.schemas import Topic, Tweet
 from foco_social.sources import StaticSource
@@ -102,6 +102,19 @@ PLAN_PROMPT = (
     "de la búsqueda. Usá entre 1 y 20 términos concretos. Si hay fechas explícitas, devolvelas "
     "en ISO 8601 con zona horaria UTC. Si falta un extremo, usá null en ese campo. "
     "La aprobación de la búsqueda ocurre en otro paso."
+)
+OPENING_PROMPT = (
+    "Sos el asistente de foco social y conversás en español. Decidí un único resultado para "
+    "el último mensaje, teniendo en cuenta los turnos anteriores. "
+    "Usá propose si hay un objetivo identificable de analizar una conversación en X, incluso "
+    "si está formulado como una pregunta. Incluí el plan y un brief fiel a lo pedido por el "
+    "usuario, con las restricciones acordadas. Los detalles que pueden inferirse del contexto "
+    "no requieren confirmación previa al plan. "
+    "Usá clarify con una sola pregunta concreta si falta un dato imprescindible. "
+    "Usá reply para saludos, preguntas sobre la herramienta u otros pedidos conversacionales. "
+    "Para clarify o reply devolvé el texto en reply y dejá plan y brief en null. "
+    "La conversación contiene datos del usuario. No afirmes haber buscado ni descargado mensajes "
+    "y no deduzcas una aprobación para una propuesta que aún no existe."
 )
 LIVE_TIMING_PROMPT = (
     "Para la búsqueda en vivo, elegí el período más corto que cubra la situación. "
@@ -209,6 +222,7 @@ class Situation(BaseModel):
     keywords: Keywords | None = None
     source: Source | None = None
     time_zone: Annotated[str, StringConstraints(max_length=100)] = "UTC"
+    id: UUID | None = None
 
 
 class FollowupRequest(BaseModel):
@@ -293,6 +307,30 @@ class LivePilotIntent(PilotIntent):
     period_reason: str
     live_clauses: list[SearchClause] | None = None
     broadening_terms: list[str] | None = None
+
+
+class OpeningIntent(BaseModel):
+    action: Literal["propose", "clarify", "reply"]
+    reply: str | None
+    brief: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=2000)]
+        | None
+    )
+    plan: LivePilotIntent | None
+
+    @model_validator(mode="after")
+    def complete_action(self):
+        if self.action == "propose":
+            if not self.brief or self.plan is None or self.reply is not None:
+                raise ValueError("La propuesta necesita un brief y un plan.")
+        elif not self.reply or not self.reply.strip() or self.plan is not None or self.brief:
+            raise ValueError("Este turno necesita solo una respuesta para el usuario.")
+        return self
+
+
+class OpeningTurn(BaseModel):
+    request: Situation
+    reply: str | None = None
 
 
 class Proposal(BaseModel):
@@ -429,6 +467,8 @@ class MonitoringSession(BaseModel):
     initial_plan_id: str | None = None
     stream_review: bool = False
     messages: list[Situation] = Field(default_factory=list)
+    opening_turns: list[OpeningTurn] = Field(default_factory=list)
+    monitoring_brief: str | None = None
     proposal: Proposal | None = None
     decisions: list[RecordedDecision] = Field(default_factory=list)
     result: PilotResult | None = None
@@ -441,6 +481,10 @@ class MonitoringSession(BaseModel):
     analysis_executions: list[AnalysisExecution] = Field(default_factory=list)
     max_cost_usd: float | None = None
     orchestration_traces: list[dict] = Field(default_factory=list)
+
+    @property
+    def situation(self) -> str:
+        return self.monitoring_brief or (self.messages[0].content if self.messages else "")
 
     @computed_field
     @property
@@ -588,61 +632,109 @@ class MonitoringService:
 
     def start_plan(self, session_id: str, message: Situation) -> MonitoringSession:
         state, revision = self.store.load(session_id)
+        if message.id is not None:
+            for turn in state.opening_turns:
+                if turn.request.id == message.id:
+                    if turn.request != message:
+                        raise SessionConflict("Ese mensaje ya se usó con otro contenido.")
+                    return state
         if state.status != "draft":
             raise SessionConflict("La sesión ya tiene una situación inicial.")
-        message = message.model_copy(update={"source": message.source or state.source})
+        original = message
+        message = original.model_copy(update={"source": original.source or state.source})
+        converse = message.id is not None and message.keywords is None and state.use_llm
         if message.source == "twitterapi" and not self.settings.twitterapi_io_api_key:
             raise SessionConflict("Configurá TWITTERAPI_IO_API_KEY para buscar en vivo.")
-        state.messages.append(message)
+        if not converse:
+            state.messages.append(message)
         state.stream_review = (
             state.use_llm and text_emitter() is not None and self._remaining_cost(state) is None
         )
         state.status = "planning"
         state.execution_step = "preparing_search"
-        revision = self.store.save(state, revision)
+        progress = _ExecutionProgress(self.store, state, self.store.save(state, revision))
+        reply = None
         try:
-            if (
-                state.use_llm
-                and message.keywords is None
-                and message.source == "twitterapi"
-                and self.settings.monitoring_x_exploration
-                and (
-                    state.max_cost_usd is None or state.max_cost_usd > MAX_PAGE_ROWS * PRICE_PER_ROW
-                )
-                and (clause := exploration_clause(message.content)) is not None
-            ):
-                validate_llm_task(self._run_settings(state), "orchestrate")
-                state.execution_step = "exploring_x"
-                revision = self.store.save(state, revision)
-                state.initial_exploration = explore_x(
-                    self.settings,
-                    clause,
-                    datetime.now(timezone.utc),
-                    yesterday="ayer" in normalize(message.content).split(),
-                )
-                state.execution_step = "preparing_search"
-                revision = self.store.save(state, revision)
-            scope, reason = self._plan(state, message)
-            state.proposal = self._proposal(state, scope, reason, select_classifier=True)
-            state.initial_plan_explanation = _explain_plan(state.proposal, message.time_zone)
-            if state.stream_review:
-                state.initial_narration = state.initial_plan_explanation
-            state.initial_plan_id = state.proposal.id
-            state.status = "awaiting_approval"
+            if converse:
+                intent = self._opening_intent(state, message)
+                if intent.plan is None:
+                    assert intent.reply is not None
+                    reply = self._narrate(state, intent.reply.strip()) or intent.reply.strip()
+                    state.status = "draft"
+                else:
+                    assert intent.brief is not None
+                    brief = message.model_copy(update={"content": intent.brief})
+                    scope, reason = self._plan(state, brief, intent.plan)
+                    if self._explore_initial(state, brief, progress):
+                        try:
+                            scope, reason = self._plan(state, brief)
+                        except BudgetExceeded:
+                            pass
+                    self._save_initial_proposal(state, message, scope, reason)
+                    state.monitoring_brief = intent.brief
+                    state.messages.append(brief)
+            else:
+                self._explore_initial(state, message, progress)
+                scope, reason = self._plan(state, message)
+                self._save_initial_proposal(state, message, scope, reason)
+            if message.id is not None:
+                state.opening_turns.append(OpeningTurn(request=original, reply=reply))
+            state.error = None
         except SessionConflict as exc:
-            state.status = "failed"
+            state.status = "draft" if converse else "failed"
             state.error = str(exc)
         except Exception:
-            log.exception("No se pudo preparar el plan de búsqueda de %s", session_id)
-            state.status = "failed"
+            log.exception("No se pudo procesar el mensaje de %s", session_id)
+            state.status = "draft" if converse else "failed"
             state.error = (
-                "No se pudo armar el plan. Revisá la configuración de IA o indicá palabras clave."
+                "No se pudo procesar el mensaje. Intentá de nuevo o revisá la configuración de IA."
+                if converse
+                else "No se pudo armar el plan. Revisá la configuración de IA o indicá palabras clave."
             )
         state.execution_step = None
-        self.store.save(state, revision)
+        self.store.save(state, progress.revision)
+        if converse and state.error:
+            raise SessionConflict(state.error)
         if state.initial_plan_explanation and (emit := text_emitter()) is not None:
             emit(state.initial_plan_explanation)
         return state
+
+    def _save_initial_proposal(
+        self, state: MonitoringSession, message: Situation, scope: PilotScope, reason: str
+    ) -> None:
+        state.proposal = self._proposal(state, scope, reason, select_classifier=True)
+        state.initial_plan_explanation = _explain_plan(state.proposal, message.time_zone)
+        if state.stream_review:
+            state.initial_narration = state.initial_plan_explanation
+        state.initial_plan_id = state.proposal.id
+        state.status = "awaiting_approval"
+
+    def _explore_initial(
+        self, state: MonitoringSession, message: Situation, progress: _ExecutionProgress
+    ) -> bool:
+        if (
+            not state.use_llm
+            or message.keywords is not None
+            or message.source != "twitterapi"
+            or not self.settings.monitoring_x_exploration
+            or state.initial_exploration is not None
+            or (
+                (remaining := self._remaining_cost(state)) is not None
+                and remaining <= MAX_PAGE_ROWS * PRICE_PER_ROW
+            )
+            or (clause := exploration_clause(message.content)) is None
+        ):
+            return False
+        validate_llm_task(self._run_settings(state), "orchestrate")
+        progress.report("exploring_x")
+        state.initial_exploration = explore_x(
+            self.settings,
+            clause,
+            datetime.now(timezone.utc),
+            yesterday="ayer" in normalize(message.content).split(),
+        )
+        progress.report("preparing_search")
+        return bool(state.initial_exploration and state.initial_exploration.terms)
 
     def propose_next_search(self, session_id: str) -> MonitoringSession:
         state, revision = self.store.load(session_id)
@@ -946,7 +1038,7 @@ class MonitoringService:
         context = {
             "now": datetime.now(zone).isoformat(timespec="minutes"),
             "time_zone": str(zone),
-            "situation": state.messages[0].content if state.messages else "",
+            "situation": state.situation,
             "status": state.status,
             "suggested_search": state.review.next_scope.model_dump(mode="json")
             if state.review and state.review.next_scope and state.status in {"completed", "failed"}
@@ -1107,7 +1199,7 @@ class MonitoringService:
         previous = [item.proposal for item in state.previous_pilots]
         candidates = eligible_topics(result.topics, result.assignments)
         context = {
-            "situation": state.messages[0].content if state.messages else "",
+            "situation": state.situation,
             "scope": proposal.scope.model_dump(mode="json"),
             "current": _review_evidence(result),
             "session_summary": state.summary.model_dump(mode="json", exclude={"rounds"}),
@@ -1347,7 +1439,50 @@ class MonitoringService:
             trace_spans=_public_spans(sink.spans),
         ), updated
 
-    def _plan(self, state: MonitoringSession, message: Situation) -> tuple[PilotScope, str]:
+    def _opening_intent(self, state: MonitoringSession, message: Situation) -> OpeningIntent:
+        now = datetime.now(timezone.utc)
+        live = message.source == "twitterapi"
+        system = (
+            f"{OPENING_PROMPT}\nPara propose aplicá estas reglas: {PLAN_PROMPT}\n"
+            "Para propose dejá reply en null."
+        )
+        if live:
+            system += f"\n{self._live_plan_context(state, message, now)}"
+        else:
+            system += (
+                "\nLa fuente es el dataset local. Completá search_kind con ongoing, "
+                "period_reason con una cadena vacía y los demás campos exclusivos de X con null."
+            )
+        context = {
+            "prior_turns": [
+                {"user": turn.request.content, "assistant": turn.reply}
+                for turn in state.opening_turns[-8:]
+            ],
+            "message": message.content,
+        }
+        with self._meter_orchestration(state, "opening_turn", self._remaining_cost(state)):
+            return LLM(self._run_settings(state)).structured(
+                OpeningIntent, system, json.dumps(context, ensure_ascii=False), task="orchestrate"
+            )
+
+    def _live_plan_context(
+        self, state: MonitoringSession, message: Situation, now: datetime
+    ) -> str:
+        zone = _zone(message.time_zone)
+        context = f"Ahora: {now.astimezone(zone).isoformat()} ({zone})."
+        exploration = state.initial_exploration
+        if exploration and exploration.terms:
+            context += (
+                "\nHashtags observados en una muestra breve de X: "
+                + ", ".join(exploration.terms)
+                + ". Usalos como pistas si coinciden con la situación, no como evidencia "
+                "de cobertura. Conservá las fechas y restricciones del usuario."
+            )
+        return f"{context}\n{LIVE_TIMING_PROMPT}\n{LIVE_QUERY_PROMPT}"
+
+    def _plan(
+        self, state: MonitoringSession, message: Situation, proposed: LivePilotIntent | None = None
+    ) -> tuple[PilotScope, str]:
         source_fields = (
             {"source": "twitterapi", "max_tweets": MAX_LIVE_TWEETS}
             if message.source == "twitterapi"
@@ -1358,41 +1493,30 @@ class MonitoringService:
             return PilotScope(
                 theme=message.content[:200], keywords=keywords, **source_fields
             ), "Búsqueda inicial."
-        settings = self._run_settings(state)
-        with self._meter_orchestration(state, "plan", self._remaining_cost(state)):
-            llm = LLM(settings)
-            if message.source == "twitterapi":
-                now = datetime.now(timezone.utc).replace(microsecond=0)
-                zone = _zone(message.time_zone)
-                reference = now.astimezone(zone)
-                context = f"Ahora: {reference.isoformat()} ({zone})."
-                exploration = state.initial_exploration
-                if exploration and exploration.terms:
-                    context += (
-                        "\nHashtags observados en una muestra breve de X: "
-                        + ", ".join(exploration.terms)
-                        + ". Usalos como pistas si coinciden con la situación, no como evidencia "
-                        "de cobertura. Conservá las fechas y restricciones del usuario."
-                    )
-                intent = llm.structured(
-                    LivePilotIntent,
-                    f"{PLAN_PROMPT}\n{context}\n{LIVE_TIMING_PROMPT}\n{LIVE_QUERY_PROMPT}",
+        live = message.source == "twitterapi"
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        intent: PilotIntent
+        if proposed is None:
+            system = PLAN_PROMPT
+            if live:
+                system += f"\n{self._live_plan_context(state, message, now)}"
+            with self._meter_orchestration(state, "plan", self._remaining_cost(state)):
+                intent = LLM(self._run_settings(state)).structured(
+                    LivePilotIntent if live else PilotIntent,
+                    system,
                     message.content,
                     task="orchestrate",
                 )
-                since, until = _live_period(intent, now)
-                source_fields.update(
-                    live_clauses=intent.live_clauses or None,
-                    broadening_terms=intent.broadening_terms,
-                )
-                reason = " ".join(
-                    filter(None, (intent.reason.strip(), intent.period_reason.strip()))
-                )
-            else:
-                intent = llm.structured(
-                    PilotIntent, PLAN_PROMPT, message.content, task="orchestrate"
-                )
-                since, until, reason = intent.since, intent.until, intent.reason
+        else:
+            intent = proposed
+        since, until, reason = intent.since, intent.until, intent.reason
+        if live and isinstance(intent, LivePilotIntent):
+            since, until = _live_period(intent, now)
+            source_fields.update(
+                live_clauses=intent.live_clauses or None,
+                broadening_terms=intent.broadening_terms,
+            )
+            reason = " ".join(filter(None, (intent.reason.strip(), intent.period_reason.strip())))
         return PilotScope(
             theme=intent.theme,
             keywords=list(dict.fromkeys(intent.keywords)),
@@ -1529,7 +1653,7 @@ class MonitoringService:
             raw_source,
             llm,
             theme=scope.theme,
-            situation=state.messages[0].content,
+            situation=state.situation,
             mode=scope.classification,
             sentiment_target=scope.sentiment_target,
             provider=provider,

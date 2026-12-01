@@ -12,9 +12,17 @@ export type MonitoringTurn =
 export const initialPlanReplyId = "initial-plan-reply";
 
 export function monitoringTurns(session: MonitoringSession): MonitoringTurn[] {
-  const turns: MonitoringTurn[] = session.messages.map(({ content }, index) => ({
-    kind: "message", id: `message-${index}`, content,
-  }));
+  const turns: MonitoringTurn[] = [];
+  const openingIds = new Set<string>();
+  for (const { request, reply } of session.opening_turns ?? []) {
+    openingIds.add(request.id);
+    turns.push({ kind: "message", id: `turn-user-${request.id}`, content: request.content });
+    if (reply) turns.push({ kind: "reply", id: `turn-reply-${request.id}`, content: reply });
+  }
+  for (const [index, message] of session.messages.entries()) {
+    if (message.id && openingIds.has(message.id)) continue;
+    turns.push({ kind: "message", id: `message-${index}`, content: message.content });
+  }
   const records = session.decisions ?? [];
   const superseded = new Map((session.superseded_plans ?? []).map((plan) => [plan.id, plan]));
   const followups = new Map<string, ConversationTurn[]>();

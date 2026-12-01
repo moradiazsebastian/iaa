@@ -264,6 +264,7 @@ class RunStore:
             func.coalesce(
                 state["proposal"]["scope"]["theme"].as_string(),
                 func.substr(state["messages"][0]["content"].as_string(), 1, 200),
+                func.substr(state["opening_turns"][0]["request"]["content"].as_string(), 1, 200),
                 "Sesión sin iniciar",
             ),
             state["status"].as_string(),
