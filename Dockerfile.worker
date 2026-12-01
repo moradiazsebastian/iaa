@@ -8,9 +8,11 @@ COPY pyproject.toml README.md ./
 COPY src/ src/
 COPY data/sample/ data/sample/
 RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
-    && pip install --no-cache-dir ".[bertopic,google,ollama]" \
-    && python -c "from foco_social.clustering import _sentence_model; _sentence_model()"
+    && pip install --no-cache-dir ".[bertopic,google,ollama]"
 
-ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+RUN HF_HUB_DISABLE_XET=1 HF_HUB_DOWNLOAD_TIMEOUT=60 \
+    python -c "from foco_social.clustering import _sentence_model; _sentence_model()"
+
+ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 DATA_PATH=/app/data/sample/tweets.csv
 USER 65532:65532
 CMD ["python", "-m", "foco_social.worker"]

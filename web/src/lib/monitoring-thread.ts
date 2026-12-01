@@ -4,10 +4,12 @@ export type MonitoringTurn =
   | { kind: "message"; id: string; content: string }
   | { kind: "reply"; id: string; content: string }
   | { kind: "decision"; id: string; record: RecordedDecision }
-  | { kind: "plan"; id: string; proposal: PilotProposal; current: boolean; replaced?: boolean }
+  | { kind: "plan"; id: string; proposal: PilotProposal; current: boolean; replaced?: boolean; narrated?: boolean }
   | { kind: "result"; id: string; result: PilotResult; current: boolean }
   | { kind: "review"; id: string; review: NonNullable<MonitoringSession["review"]>; current: boolean }
   | { kind: "analysis"; id: string; proposal: AnalysisProposal; execution?: AnalysisExecution };
+
+export const initialPlanReplyId = "initial-plan-reply";
 
 export function monitoringTurns(session: MonitoringSession): MonitoringTurn[] {
   const turns: MonitoringTurn[] = session.messages.map(({ content }, index) => ({
@@ -24,7 +26,11 @@ export function monitoringTurns(session: MonitoringSession): MonitoringTurn[] {
   }
   const planReplies = new Map<string, MonitoringTurn>();
   const appendPlan = (proposal: PilotProposal, current: boolean, replaced?: boolean) => {
-    turns.push({ kind: "plan", id: `plan-${proposal.id}`, proposal, current, replaced });
+    const narration = proposal.id === session.initial_plan_id ? session.initial_narration : null;
+    if (narration) {
+      turns.push({ kind: "reply", id: initialPlanReplyId, content: narration });
+    }
+    turns.push({ kind: "plan", id: `plan-${proposal.id}`, proposal, current, replaced, narrated: Boolean(narration) });
     const reply = planReplies.get(proposal.id);
     if (reply) turns.push(reply);
   };

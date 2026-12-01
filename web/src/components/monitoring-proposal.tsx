@@ -15,6 +15,7 @@ interface Props {
   proposal: PilotProposal;
   pending: boolean;
   busy: boolean;
+  narrated?: boolean;
   onDecision: (decision: Decision) => void;
 }
 
@@ -24,7 +25,7 @@ const classifierLabels: Record<Classifier, string> = {
   decisions: "API Decisions",
 };
 
-export function MonitoringProposal({ proposal, pending, busy, onDecision }: Props) {
+export function MonitoringProposal({ proposal, pending, busy, narrated, onDecision }: Props) {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
   const { scope } = proposal;
@@ -165,7 +166,7 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
         </form>
       ) : (
         <>
-          {proposal.reason && <p className="monitor-reason">{proposal.reason}</p>}
+          {!narrated && proposal.reason && <p className="monitor-reason">{proposal.reason}</p>}
           <ul className="monitor-keywords" aria-label={live ? "Alternativas de búsqueda en X" : "Palabras clave"}>
             {searchLabels.map((label, index) => <li key={`${label}-${index}`}>{label}</li>)}
           </ul>

@@ -195,7 +195,8 @@ falla, el resultado señala la falla de la descarga. La clasificación prioriza 
 configurado, después un modelo con salida estructurada y luego reglas locales al armar el plan.
 Ante un evento reciente identificable, el primer plan puede usar una muestra de una página
 de X como contexto. La descarga del plan se aprueba en el chat.
-El texto del agente puede llegar en fragmentos mientras se redacta la respuesta.
+El texto del agente puede llegar en fragmentos. La explicación del primer plan queda en
+el chat antes de los controles de aprobación.
 Análisis rápido admite corridas en segundo plano y BERTopic cuando un worker está
 activo. [Configuración del worker](docs/worker.md)
 
