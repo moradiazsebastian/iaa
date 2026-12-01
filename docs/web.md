@@ -196,6 +196,12 @@ para la clasificación y la revisión. Reenviar el mismo UUID con el mismo mensa
 recupera la sesión guardada. Las solicitudes sin UUID mantienen la creación directa
 del plan. La descarga aún requiere aprobar la propuesta vigente.
 
+Después de una búsqueda, el chat puede mostrar cifras de una ronda, comparar dos rondas
+o citar hasta cinco mensajes de un tópico. Las rondas con resultados se numeran desde 1
+en orden de ejecución. Los ejemplos usan la versión vigente del tópico salvo que se
+indique una anterior. Las cifras, los extractos y sus referencias salen del resultado
+guardado en la sesión. Estas consultas se ejecutan sin aprobación.
+
 La espera de aprobación se guarda como estado en la base y no mantiene una petición
 abierta. La aprobación reclama la propuesta de forma atómica antes de lanzar el grafo
 actual. Repetir una aprobación devuelve el estado guardado. La ejecución del piloto

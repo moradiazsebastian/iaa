@@ -33,7 +33,7 @@
 .chat-decision { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-inline-start: 40px; color: var(--muted); font-size: 13px; }
 .chat-decision svg { width: 15px; height: 15px; }
 .chat-decision span { color: var(--ink); font-weight: 600; }
-.chat-followup { margin: 3px 0 10px; max-width: 65ch; font-size: 15px; line-height: 1.6; }
+.chat-followup { margin: 3px 0 10px; max-width: 65ch; font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-previous-plan summary, .monitor-proposal details summary { padding-block: 5px; color: #436033; cursor: pointer; font-weight: 600; }
 .chat-previous-plan[open] summary { margin-bottom: 8px; }
 .monitor-composer, .monitor-scope-form { display: grid; gap: 14px; }

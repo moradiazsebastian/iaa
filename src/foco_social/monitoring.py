@@ -42,6 +42,7 @@ from foco_social.monitoring_actions import (
     ReclassifyRequest,
     SplitTopicRequest,
 )
+from foco_social.monitoring_evidence import EvidenceRequest, read_evidence, round_catalog
 from foco_social.monitoring_exploration import InitialExploration, exploration_clause, explore_x
 from foco_social.monitoring_stream import text_emitter
 from foco_social.monitoring_summary import MonitoringSummary, RoundEvidence, summarize_session
@@ -176,6 +177,14 @@ FOLLOWUP_PROMPT = (
     "y los campos classification y sentiment_target que correspondan. Estas acciones se proponen "
     "para aprobación, igual que una búsqueda. "
     "No inventes cobertura, resultados ni costos. "
+    "Para pedir conteos de una ronda, comparaciones entre rondas o ejemplos de un tópico, "
+    "usá action read_evidence y completá evidence con kind round_metrics, compare_rounds o "
+    "topic_samples. Usá la numeración de saved_evidence. Sin round_number se consulta la última "
+    "ronda con resultados guardados. Para comparar indicá la otra ronda en other_round_number. "
+    "Para ejemplos identificá el tópico con el topic_path dentro de evidence e indicá "
+    "topic_version_id solo si el usuario pidió una versión anterior identificable. "
+    "Solicitá hasta cinco ejemplos. Si el usuario pide una selección ambigua, preguntá con reply. "
+    "En read_evidence dejá vacíos los campos de edición y de confirmación. "
     "Para preguntas, usá la información provista; si falta evidencia, decilo. "
     "Si hay un plan pendiente y el último mensaje lo autoriza inequívocamente tal como está, "
     "devolvé action approve y confirmation unconditional. Reconocé lenguaje natural, "
@@ -234,7 +243,14 @@ class FollowupRequest(BaseModel):
 
 class FollowupIntent(BaseModel):
     action: Literal[
-        "reply", "revise", "approve", "reject", "split_topic", "reclassify", "next_search"
+        "reply",
+        "revise",
+        "approve",
+        "reject",
+        "split_topic",
+        "reclassify",
+        "next_search",
+        "read_evidence",
     ]
     reply: str
     since: str | None
@@ -248,12 +264,19 @@ class FollowupIntent(BaseModel):
     clear_sentiment_target: bool | None = None
     confirmation: Literal["unconditional", "conditional", "ambiguous"] | None = None
     topic_path: str | None = None
+    evidence: EvidenceRequest | None = None
+
+    @model_validator(mode="after")
+    def evidence_only_on_read(self):
+        if (self.action == "read_evidence") != (self.evidence is not None):
+            raise ValueError("Indicá evidence solo para leer resultados guardados.")
+        return self
 
     def has_scope_changes(self) -> bool:
         return bool(
             self.clear_sentiment_target
             or self.model_dump(
-                exclude={"action", "reply", "confirmation", "clear_sentiment_target"},
+                exclude={"action", "reply", "confirmation", "clear_sentiment_target", "evidence"},
                 exclude_none=True,
             )
         )
@@ -265,6 +288,7 @@ class ConversationTurn(BaseModel):
     before_decision: bool
     after_analysis_id: str | None = None
     proposed_search_id: str | None = None
+    evidence_request: EvidenceRequest | None = None
 
 
 class PilotScope(BaseModel):
@@ -923,6 +947,14 @@ class MonitoringService:
             return state
 
         assert intent is not None
+        if intent.evidence is not None:
+            turn.evidence_request = intent.evidence
+            turn.reply = read_evidence(state, intent.evidence)
+            state.turns.append(turn)
+            self.store.save(state, revision)
+            if (emit := text_emitter()) is not None:
+                emit(turn.reply)
+            return state
         if intent.action == "next_search" and not intent.has_scope_changes():
             return self._next_search_from_turn(state, revision, turn)
         reply = intent.reply.strip() or (
@@ -1062,10 +1094,14 @@ class MonitoringService:
                 "max_tweets": MAX_LIVE_TWEETS if proposal.live_search else MAX_PILOT_TWEETS,
                 "max_download_requests": MAX_PLAN_REQUESTS if proposal.live_search else None,
             },
+            "saved_evidence": round_catalog(state),
             "recent_turns": [
                 {
                     "user": turn.request.content,
-                    "assistant": turn.reply,
+                    "assistant": turn.reply if turn.evidence_request is None else None,
+                    "evidence_requested": turn.evidence_request.model_dump(exclude_none=True)
+                    if turn.evidence_request
+                    else None,
                     "about_current_plan": turn.request.proposal_id == proposal.id,
                 }
                 for turn in state.turns[-5:]
