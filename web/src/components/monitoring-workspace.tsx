@@ -352,6 +352,9 @@ export function MonitoringWorkspace() {
                 {turn.current && mayRequestSuggestion && !session.pending_analysis && (
                   <p className="chat-followup">Si querés seguir, escribí «Prepará la búsqueda sugerida».</p>
                 )}
+                {turn.current && review.explorer_suggested && !session.pending_analysis && session.status === "completed" && (
+                  <p className="chat-followup">Podés pedirme que explore una muestra de esta ronda para buscar otros temas.</p>
+                )}
                 {turn.current && splitPath && !session.pending_analysis && session.status === "completed" && (
                   <button type="button" className="secondary-button" disabled={isLocked}
                     onClick={() => void update(() => proposeAnalysis(id, { kind: "split_topic", topic_path: splitPath }), "saving")}>
@@ -362,7 +365,11 @@ export function MonitoringWorkspace() {
             }
             if (turn.kind === "analysis") {
               const { proposal, execution } = turn;
-              const title = proposal.scope.kind === "split_topic" ? "Dividir tópico" : "Reclasificar mensajes";
+              const title = {
+                split_topic: "Dividir tópico",
+                reclassify: "Reclasificar mensajes",
+                explore_topics: "Explorar con BERTopic Explorer",
+              }[proposal.scope.kind];
               return <MessagePrimitive.Root className="chat-message-row"><FocoTurn>
                 <section className="monitor-proposal" aria-label={title}>
                   <h3>{title}</h3>
@@ -373,6 +380,14 @@ export function MonitoringWorkspace() {
                   {execution ? (
                     <>
                       <p className="monitor-thread-note">{execution.reason}</p>
+                      {execution.explorer_topics?.map((topic) => (
+                        <details key={topic.topic_id}>
+                          <summary>{topic.name} · {formatNumber(topic.count)} mensajes</summary>
+                          {topic.description && <p>{topic.description}</p>}
+                          {topic.keywords.length > 0 && <p>{topic.keywords.join(", ")}</p>}
+                          {topic.representative_docs.map((message, index) => <blockquote key={index}>{message}</blockquote>)}
+                        </details>
+                      ))}
                       {Boolean(execution.trace_spans?.length) && execution.trace && (
                         <details><summary>Ver ejecución de la acción</summary>
                           <TraceTimeline summary={execution.trace} spans={execution.trace_spans ?? []} labels={executionLabels} />
@@ -533,6 +548,7 @@ const executionLabels = {
   split_topic: "Detectar y refinar tópicos",
   "fit.kmeans": "Agrupar mensajes",
   "fit.bertopic": "Agrupar mensajes con BERTopic",
+  "fit.bertopic_explorer": "Explorar la muestra con BERTopic Explorer",
   degraded: "Completada con limitaciones",
   no_matches: "Sin coincidencias",
   no_relevant: "Sin mensajes relevantes",

@@ -22,7 +22,25 @@ class ReclassifyRequest(BaseModel):
     ) = None
 
 
-AnalysisRequest = Annotated[SplitTopicRequest | ReclassifyRequest, Field(discriminator="kind")]
+class ExploreTopicsRequest(BaseModel):
+    kind: Literal["explore_topics"]
+    round_number: int | None = Field(None, ge=1)
+    sample_size: int = Field(200, ge=20, le=300)
+
+
+class ExplorerTopic(BaseModel):
+    topic_id: int = Field(ge=-1)
+    count: int = Field(ge=1, le=300)
+    pct: float = Field(ge=0, le=100)
+    keywords: list[str] = Field(max_length=10)
+    representative_docs: list[str] = Field(max_length=3)
+    name: str | None = None
+    description: str | None = None
+
+
+AnalysisRequest = Annotated[
+    SplitTopicRequest | ReclassifyRequest | ExploreTopicsRequest, Field(discriminator="kind")
+]
 
 
 class AnalysisProposal(BaseModel):
@@ -45,3 +63,4 @@ class AnalysisExecution(BaseModel):
     created_at: datetime
     trace: dict | None = None
     trace_spans: list[dict] = Field(default_factory=list)
+    explorer_topics: list[ExplorerTopic] | None = None

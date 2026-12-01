@@ -17,19 +17,25 @@ from foco_social.monitoring import (
     _public_spans,
 )
 from foco_social.monitoring_actions import AnalysisExecution
+from foco_social.monitoring_explorer import EXPLORER_CAPABILITY, explore_topics
 from foco_social.observability import MemorySink, Tracer, use_tracer
 from foco_social.topic_models import fit_topics
 from foco_social.trace_view import summarize_trace
 
 
 def claim_monitoring_job(engine: Engine, worker_id: str, methods: list[str]) -> dict | None:
-    if MONITORING_BERTOPIC not in methods:
+    steps = []
+    if MONITORING_BERTOPIC in methods:
+        steps.append("queued_grouping")
+    if EXPLORER_CAPABILITY in methods:
+        steps.append("queued_explorer")
+    if not steps:
         return None
     data = MonitoringSessionRow.state
     with Session(engine) as db:
         candidates = db.execute(
             select(MonitoringSessionRow.id, MonitoringSessionRow.owner_id)
-            .where(data["execution_step"].as_string() == "queued_grouping")
+            .where(data["execution_step"].as_string().in_(steps))
             .order_by(MonitoringSessionRow.created_at)
             .limit(8)
         ).all()
@@ -38,17 +44,18 @@ def claim_monitoring_job(engine: Engine, worker_id: str, methods: list[str]) -> 
         state, revision = store.load(session_id)
         if (
             not state.worker_job
-            or not state.worker_job.corpus
             or state.worker_job.claimed_by
             or state.status != "running"
-            or state.execution_step != "queued_grouping"
+            or state.execution_step not in steps
         ):
             continue
         try:
             if expire_monitoring_job(store, state, revision):
                 continue
             state.worker_job.claimed_by = worker_id
-            state.execution_step = "grouping"
+            state.execution_step = (
+                "exploring_topics" if state.execution_step == "queued_explorer" else "grouping"
+            )
             store.save(state, revision)
         except SessionConflict:
             continue
@@ -60,6 +67,22 @@ def execute_monitoring_job(
     store: SessionStore, state: MonitoringSession, revision: int, settings: Settings
 ) -> None:
     proposal, job = state.proposal, state.worker_job
+    if (
+        job
+        and job.explorer_sample
+        and state.pending_analysis
+        and state.pending_analysis.scope.kind == "explore_topics"
+        and state.execution_step == "exploring_topics"
+    ):
+        sink = MemorySink()
+        tracer = Tracer(state.pending_analysis.id, sink)
+        with use_tracer(tracer), tracer.span("fit.bertopic_explorer", "clustering"):
+            job.explorer_topics = explore_topics(list(job.explorer_sample.values()))
+        job.explorer_trace = _public_spans(sink.spans)
+        job.claimed_by = None
+        state.execution_step = "grouped"
+        store.save(state, revision)
+        return
     if (
         not proposal
         or not job

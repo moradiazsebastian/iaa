@@ -20,6 +20,7 @@ from foco_social.monitoring import (
     SessionConflict,
     SessionStore,
 )
+from foco_social.monitoring_explorer import EXPLORER_CAPABILITY, explorer_available
 from foco_social.monitoring_worker import (
     claim_monitoring_job,
     execute_monitoring_job,
@@ -150,6 +151,8 @@ def main() -> None:
     methods = ["kmeans", "lda"]
     if find_spec("bertopic"):
         methods.extend(["bertopic", MONITORING_BERTOPIC])
+    if explorer_available():
+        methods.append(EXPLORER_CAPABILITY)
     worker_id = uuid4().hex
     stop = Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())

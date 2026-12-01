@@ -212,6 +212,11 @@ instaladas las dependencias. Si al armar el plan no hay BERTopic, el plan ofrece
 La división de un tópico existente sigue usando la herramienta de subdivisión dinámica.
 El inicio directo por API sin UUID conserva KMeans.
 
+Para descubrir temas en una ronda guardada, el chat puede proponer `explore_topics`.
+La propuesta identifica la ronda y una muestra de entre 20 y 300 mensajes, limitada al
+corpus disponible. Tras aprobar, esa muestra pasa al script original de BERTopic Explorer
+en el worker. El chat muestra el resultado exploratorio y conserva la ronda original.
+
 La espera de aprobación se guarda como estado en la base y no mantiene una petición
 abierta. La aprobación reclama la propuesta de forma atómica antes de lanzar el grafo
 actual. Repetir una aprobación devuelve el estado guardado. La ejecución del piloto
