@@ -528,6 +528,89 @@ def test_live_search_preserves_paid_download_when_analysis_fails(client, monkeyp
     assert failed["review"]["next_scope"] is None
 
 
+@pytest.mark.parametrize(
+    "http_status, extra, expected",
+    [
+        (200, {}, "no_matches"),
+        (401, {}, "source_error"),
+        (200, {"status": "error", "message": "Upstream unavailable"}, "source_error"),
+        (200, {"error": 503}, "source_error"),
+    ],
+)
+def test_live_search_distinguishes_empty_results_from_provider_errors(
+    client, monkeypatch, http_status, extra, expected
+):
+    import httpx
+
+    from foco_social.sources import twitterapi
+
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake-tweet-test")
+    monkeypatch.setattr(twitterapi._pacer, "wait", lambda *args: True)
+    session = client.post("/api/sessions", json={"use_llm": False, "source": "twitterapi"}).json()
+    state = client.post(
+        f"/api/sessions/{session['id']}/messages",
+        json={"content": "Debate presidencial", "keywords": ["debate"]},
+    ).json()
+
+    def download(_, url, **kwargs):
+        return httpx.Response(
+            http_status,
+            request=httpx.Request("GET", url),
+            json={"tweets": [], "has_next_page": False, **extra},
+        )
+
+    monkeypatch.setattr(httpx.Client, "get", download)
+    finished = decide(client, state, "approve").json()
+    assert finished["execution_step"] is None
+    assert finished["result"]["stats"]["status"] == expected
+    assert bool(finished["result"]["live_coverage"]["provider_error"]) == (
+        expected == "source_error"
+    )
+    assert finished["status"] == ("failed" if expected == "source_error" else "completed")
+
+
+def test_progress_reports_retrieval_classification_and_grouping_while_running(client, monkeypatch):
+    from foco_social.analysis_tools import TopicClusterer
+
+    initial = pilot(client)
+    path = f"/api/sessions/{initial['id']}"
+    stages = {
+        "downloading": (Event(), Event()),
+        "classifying": (Event(), Event()),
+        "grouping": (Event(), Event()),
+    }
+
+    def hold(stage, function):
+        def wrapped(*args, **kwargs):
+            observed, resume = stages[stage]
+            observed.set()
+            assert resume.wait(timeout=15)
+            return function(*args, **kwargs)
+
+        return wrapped
+
+    monkeypatch.setattr(
+        monitoring.StaticSource, "search", hold("downloading", monitoring.StaticSource.search)
+    )
+    monkeypatch.setattr(
+        monitoring.ReviewedSource, "_local", hold("classifying", monitoring.ReviewedSource._local)
+    )
+    monkeypatch.setattr(TopicClusterer, "split", hold("grouping", TopicClusterer.split))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        execution = pool.submit(decide, client, initial, "approve")
+        try:
+            for step, (observed, resume) in stages.items():
+                assert observed.wait(timeout=15)
+                running = client.get(path).json()
+                assert (running["status"], running["execution_step"]) == ("running", step)
+                resume.set()
+        finally:
+            for _, resume in stages.values():
+                resume.set()
+        finished = execution.result(timeout=15).json()
+    assert (finished["status"], finished["execution_step"]) == ("completed", None)
+
+
 def test_live_search_proposes_broader_terms_and_counts_only_additional_tweets(client, monkeypatch):
     import httpx
 
@@ -584,6 +667,62 @@ def test_live_search_proposes_broader_terms_and_counts_only_additional_tweets(cl
     coverage = completed["result"]["live_coverage"]["queries"][0]
     assert (coverage["unique"], coverage["relevant"]) == (3, 2)
     assert (coverage["additional_unique"], coverage["additional_relevant"]) == (2, 1)
+
+
+@pytest.mark.parametrize(
+    "message", ["Prepará la búsqueda sugerida", "Dale, avanzá con la alternativa que sugerís"]
+)
+def test_chat_prepares_a_suggested_search_without_executing_it(client, monkeypatch, message):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+    executed = []
+
+    def execute(_, state, proposal):
+        executed.append(proposal.id)
+        return monitoring.PilotResult(
+            topics=[], assignments=[], stats={"status": "succeeded"}, trace={}
+        )
+
+    def suggest(_, state, proposal, result):
+        return monitoring.SearchReview(
+            reason="Faltan reacciones a la votación.",
+            next_scope=proposal.scope.model_copy(update={"keywords": ["voto"]}),
+        )
+
+    class Orchestrator:
+        def __init__(self, settings):
+            pass
+
+        def structured(self, schema, system, user, *, task):
+            assert json.loads(user)["context"]["suggested_search"]["keywords"] == ["voto"]
+            return schema(
+                action="next_search",
+                reply="",
+                since=None,
+                until=None,
+                keywords=None,
+                live_clauses=None,
+            )
+
+    monkeypatch.setattr(monitoring, "LLM", Orchestrator)
+    monkeypatch.setattr(monitoring.MonitoringService, "_execute", execute)
+    monkeypatch.setattr(monitoring.MonitoringService, "_review_search", suggest)
+    session = client.post("/api/sessions", json={}).json()
+    path = f"/api/sessions/{session['id']}"
+    initial = client.post(
+        f"{path}/messages", json={"content": "Debate", "keywords": ["debate"]}
+    ).json()
+    first = decide(client, initial, "approve").json()
+    original = first["proposal"]["id"]
+    request = {"id": str(uuid4()), "proposal_id": original, "content": message}
+    prepared = client.post(f"{path}/turns", json=request).json()
+    assert executed == [original]
+    assert prepared["status"] == "awaiting_approval" and prepared["proposal"]["id"] != original
+    assert prepared["proposal"]["scope"]["keywords"] == ["voto"]
+    assert "Revisá el alcance" in prepared["turns"][-1]["reply"]
+    assert prepared["turns"][-1]["proposed_search_id"] == prepared["proposal"]["id"]
+    assert prepared["previous_pilots"][0]["review"] == first["review"]
+    assert client.post(f"{path}/turns", json=request).json() == prepared
 
 
 def test_orchestrator_plans_from_message_without_search(client, monkeypatch):

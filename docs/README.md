@@ -27,6 +27,7 @@ foco eval / repro / compare → métricas         evaluation/metrics.py
 | `cli.py` | Comandos `foco run`, `eval`, `repro`, `compare` y `make-sample` | [cli.md](cli.md) |
 | `runner.py` | Ejecuta el grafo de punta a punta y guarda los resultados | [runner.md](runner.md) |
 | `api.py`, `api/index.py`, `vercel.json` | API HTTP para la app web y su despliegue en Vercel | [web.md](web.md) |
+| `monitoring*.py` | Sesiones, aprobaciones, autorrevisión, acciones y resumen del chat | [web.md](web.md#sesiones-de-monitoreo) |
 | `db/` | Base de datos de la app web: corridas, tópicos, asignaciones y trazas | [database.md](database.md) |
 | `auth.py`, `web/src/proxy.ts`, `web/src/app/login/` | Login con Google (Supabase) solo para el equipo | [auth.md](auth.md) |
 | `config.py` | Configuración leída de `.env` | [config.md](config.md) |
@@ -38,7 +39,7 @@ foco eval / repro / compare → métricas         evaluation/metrics.py
 | `clustering.py` | Vectorización (TF-IDF / embeddings) y KMeans | [clustering.md](clustering.md) |
 | `analysis_tools.py` | Búsqueda de tweets y división de un corpus en un nivel de tópicos | [graph.md](graph.md#uso-directo-de-las-herramientas) |
 | `graph/state.py`, `graph/nodes.py`, `graph/build.py` | El agente en LangGraph | [graph.md](graph.md) |
-| `sources/base.py`, `sources/static.py`, `sources/replay.py` | De dónde salen los mensajes | [sources.md](sources.md) |
+| `sources/` | Dataset estático, reproducción y búsqueda en X mediante TwitterAPI.io | [sources.md](sources.md) · [búsqueda en X](web.md#búsqueda-en-vivo-en-x) |
 | `evaluation/metrics.py`, `evaluation/synthetic.py` | Métricas y dataset sintético | [evaluation.md](evaluation.md) |
 | `tests/*.py` | Tests automáticos | [tests.md](tests.md) |
 
@@ -54,7 +55,7 @@ públicos de cada paquete (por ejemplo `from foco_social.sources import StaticSo
 | usar otro método de tópicos | `TOPIC_MODEL` en `.env`, o `--method` |
 | agregar un método de tópicos | `topic_models.py` |
 | comparar métodos | `foco compare` |
-| conectar la API de X u otra fuente | nueva clase en `sources/` |
+| ajustar TwitterAPI.io o agregar otra fuente | `sources/twitterapi.py` o una nueva clase en `sources/` |
 | agregar una métrica | `evaluation/metrics.py` + `cmd_eval` en `cli.py` |
 | agregar una opción de configuración | `config.py` + `.env.example` |
 | agregar un comando | `cli.py` |

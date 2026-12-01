@@ -21,6 +21,9 @@ Hacen falta dos terminales: la API en el puerto 8000 y la web en el 3000.
 ```bash
 # Terminal 1: API (desde la raíz del repo)
 pip install -e ".[dev]"
+# Para el chat y el historial, configurá DATABASE_URL en el entorno o en .env.
+# Ejemplo local: DATABASE_URL=sqlite:///./foco.sqlite3
+foco db upgrade
 uvicorn foco_social.api:app --reload --port 8000
 
 # Terminal 2: web
@@ -38,15 +41,16 @@ La API usa la misma configuración que la CLI (`.env`): proveedor de LLM, datase
 defecto. Para apuntar la web a una API en otro dominio, definir `NEXT_PUBLIC_API_BASE_URL` y
 agregar ese origen a `CORS_ORIGINS` en la API.
 
-Antes de abrir un pull request que toque `web/`: `pnpm lint && pnpm build`. La CI lo corre
+Antes de abrir un pull request que toque `web/`: `pnpm lint && pnpm test && pnpm build`. La CI lo corre
 (`.github/workflows/web.yml`) solo cuando cambia algo en `web/`.
 
 ## Endpoints
 
 ### Sesiones de monitoreo
 
-El piloto separa planificación, aprobación y ejecución. Requiere una base actualizada
-con `foco db upgrade` y usa el dataset local de `DATA_PATH`. El **Chat** abre en `/`.
+El chat separa planificación, aprobación y ejecución. Requiere una base actualizada
+con `foco db upgrade` y abre en `/`. Usa TwitterAPI.io si hay una clave configurada y
+el dataset local de `DATA_PATH` en caso contrario.
 Describí la situación y revisá el plan en la conversación para editar, aprobar o rechazar.
 El **Historial** combina tus sesiones y los análisis rápidos del equipo en orden cronológico.
 También se puede probar desde `/docs`.
@@ -55,17 +59,23 @@ También se puede probar desde `/docs`.
 |---|---|
 | `POST /api/sessions` | Crea una sesión. Enviá `{"use_llm": false}` para probar sin clave. |
 | `POST /api/sessions/{id}/messages` | Recibe `{"content": "Quiero monitorear el debate", "keywords": ["debate"]}`. `keywords` es opcional. Con IA y sin keywords, el perfil `orchestrate` arma la propuesta sin consultar el dataset. |
-| `GET /api/sessions/{id}` | Devuelve el estado, el mensaje, la propuesta, las decisiones y el resultado si existe. Con login, solo el dueño puede ver su sesión. |
+| `GET /api/sessions/{id}` | Devuelve el estado, `execution_step` mientras hay una etapa en curso, mensajes, propuesta, decisiones y resultados. Con login, solo el dueño puede ver su sesión. |
 | `POST /api/sessions/{id}/turns` | Agrega un turno al chat. Recibe el UUID del mensaje, `proposal_id`, `content` y la zona horaria opcional `time_zone`. |
 | `POST /api/sessions/{id}/decisions` | Recibe `proposal_id` y `action` (`approve`, `edit`, `reject`). Para `edit` enviá también el `scope` completo. La edición genera otro ID; hay que aprobar esa propuesta. |
-| `POST /api/sessions/{id}/next-search` | Prepara la búsqueda que sugiere la revisión del piloto en vivo. Guarda el piloto anterior y requiere otra aprobación. |
+| `POST /api/sessions/{id}/next-search` | Prepara la búsqueda sugerida. Conserva la ronda anterior con su recomendación y requiere otra aprobación. |
+| `POST /api/sessions/{id}/analysis-actions` | Prepara una división de tópico o reclasificación de mensajes guardados para aprobar por separado. |
 | `GET /api/history` | Lista paginada de sesiones propias y análisis rápidos. `mine=true` limita también los análisis rápidos a los propios cuando hay login. |
 
 La propuesta muestra términos, fechas, dataset, máximo de tweets (hasta 300),
 modelos de análisis y cantidad máxima de llamadas lógicas al LLM. El presupuesto
 opcional `MAX_COST_USD` conserva la semántica estimada de las corridas actuales.
-El piloto usa KMeans con un nivel y hasta tres tópicos. Un resultado vacío se registra
-como `completed`, con `result.stats.status = "no_matches"`.
+El agrupamiento inicial usa KMeans con cantidad automática de tópicos. Una búsqueda completa sin
+coincidencias se registra como `completed` con `result.stats.status = "no_matches"`.
+Si TwitterAPI.io informa un error y no hay mensajes analizables, la sesión registra `source_error`.
+Si se conservan resultados, el chat indica que la cobertura es parcial. Las etiquetas del plan de X
+reflejan las alternativas compiladas y la sugerencia de otra búsqueda queda junto a su resultado.
+Mientras el agente trabaja, el indicador de etapa aparece como último mensaje de Foco Social,
+justo arriba de la caja de texto. Se retira cuando la ejecución termina o falla.
 
 En **Editar plan**, se puede elegir el clasificador de los mensajes:
 
@@ -152,9 +162,13 @@ con seis segundos adicionales por cada solicitud por encima de cinco.
 se puede configurar en 0,1 s para permitir hasta 10 solicitudes por segundo por proceso.
 
 El resultado indica cuántos tweets devolvió el proveedor, duplicados, costo estimado y
-motivo de finalización. Si faltó cobertura o la relevancia fue baja, **Preparar otra
-búsqueda** genera una propuesta editable en el mismo chat. Cada descarga requiere
-aprobar la propuesta correspondiente.
+motivo de finalización. Desde el resultado vigente podés preparar una reclasificación
+de los mensajes guardados. **Resumen de la sesión**, en el encabezado, se abre al pasar
+el puntero o al activar el botón, y muestra el aporte y el costo de cada ronda.
+
+Si la revisión propone otra búsqueda, escribí «Prepará la búsqueda sugerida» o pedila
+con tus palabras en una sesión con IA. El agente muestra el nuevo plan y explica cómo
+seguir. Cada descarga requiere aprobar la propuesta correspondiente.
 
 La espera de aprobación se guarda como estado en la base y no mantiene una petición
 abierta. La aprobación reclama la propuesta de forma atómica antes de lanzar el grafo

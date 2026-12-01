@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useRef, useState, useTransition, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useTransition, type KeyboardEvent, type ReactNode } from "react";
 import {
   AssistantRuntimeProvider, ComposerPrimitive, MessagePrimitive, ThreadPrimitive,
   useAui, useAuiState, useExternalStoreRuntime, type ThreadMessageLike,
@@ -17,9 +17,10 @@ import { TraceTimeline } from "@/components/trace-view";
 import { ApiError, fetchAnalysisOptions, historyErrorMessage, requestJson } from "@/lib/api";
 import { formatNumber, formatSeconds, formatUsd } from "@/lib/format";
 import {
-  createSession, proposeAnalysis, proposeNextSearch, resolveProposal, sendFollowup, sendSituation, sessionPath,
+  createSession, proposeAnalysis, resolveProposal, sendFollowup, sendSituation, sessionPath,
   type AnalysisRequest, type Classifier, type FollowupRequest, type LiveCoverage, type MonitoringSession, type MonitoringSummary, type PilotResult, type RecordedDecision,
 } from "@/lib/monitoring";
+import { monitoringRefreshInterval, monitoringStatus, type MonitoringAction } from "@/lib/monitoring-status";
 import { monitoringTurns } from "@/lib/monitoring-thread";
 
 function monitoringError(error: unknown) {
@@ -172,20 +173,10 @@ function SituationComposer({ busy = false, hint, readOnly = false }: ComposerPro
   );
 }
 
-const stateLabels: Record<MonitoringSession["status"], string | null> = {
-  draft: "Por iniciar",
-  planning: "Preparando el plan…",
-  awaiting_approval: "Esperando aprobación",
-  running: "Ejecutando la búsqueda…",
-  completed: null,
-  rejected: "Plan rechazado",
-  failed: "Sesión interrumpida",
-};
-
 const composerHints: Record<Exclude<MonitoringSession["status"], "draft">, string> = {
-  planning: "Preparando el plan…",
+  planning: "Podés revisar el plan cuando esté listo.",
   awaiting_approval: "Podés aprobar, rechazar o pedir cambios desde el chat.",
-  running: "Ejecutando la búsqueda y el análisis…",
+  running: "Podés retomar el chat cuando termine la ejecución.",
   completed: "Preguntá por el resultado o pedí ajustar la búsqueda.",
   rejected: "Podés pedir un plan revisado o empezar otra sesión.",
   failed: "Revisá el error o pedí un ajuste del plan.",
@@ -205,10 +196,10 @@ function DecisionTurn({ record }: { record: RecordedDecision }) {
 
 export function MonitoringWorkspace() {
   const { id } = useParams<{ id: string }>();
-  const [action, setAction] = useState<"planning" | "running" | "saving" | "replying" | null>(null);
+  const [action, setAction] = useState<MonitoringAction>(null);
   const { data: session, error: loadError, mutate } = useSWR(
     sessionPath(id), requestJson<MonitoringSession>, {
-      refreshInterval: (latest) => action === "replying" || latest?.status === "running" || latest?.status === "planning" ? 1500 : 0,
+      refreshInterval: (latest) => monitoringRefreshInterval(latest, action),
       shouldRetryOnError: false,
     },
   );
@@ -237,7 +228,8 @@ export function MonitoringWorkspace() {
 
   const isLocked = action !== null || session?.status === "running" || session?.status === "planning";
   const status = action === "planning" || action === "running" ? action : session?.status;
-  const mayFollowUp = Boolean(session?.use_llm && session.proposal && status !== "draft");
+  const mayRequestSuggestion = Boolean(session?.review?.next_scope && (status === "completed" || status === "failed"));
+  const mayFollowUp = Boolean(session?.proposal && status !== "draft" && (session.use_llm || mayRequestSuggestion));
   const maySend = !isLocked && (Boolean(status === "draft" && session?.use_llm) || mayFollowUp);
   const timeline = useMemo(() => {
     const turns = session ? monitoringTurns(session) : [];
@@ -286,14 +278,20 @@ export function MonitoringWorkspace() {
       setPendingTurn(null);
     },
   });
-  const statusLabel = action === "saving" ? "Guardando…" : action === "replying" && status !== "running"
-    ? "Foco Social está respondiendo…" : status ? stateLabels[status] : loadError ? "Sesión no disponible" : "Cargando sesión…";
+  const { label: statusLabel, busy: statusBusy } = monitoringStatus(session, action, Boolean(loadError));
   return (
     <AssistantRuntimeProvider runtime={runtime}>
     <ThreadPrimitive.Root className="monitor-workspace chat-session">
       <header className="monitor-heading chat-session-heading">
         <h1>{session?.proposal?.scope.theme ?? "Conversación"}</h1>
-        {statusLabel && <span className="monitor-status" role="status" aria-live="polite">{statusLabel}</span>}
+        <div className="chat-session-tools">
+          <div className="monitor-status-region" role="status" aria-live="polite" aria-atomic="true">
+            {statusLabel && !statusBusy && <span className="monitor-status">{statusLabel}</span>}
+          </div>
+          {session?.summary && (session.summary.rounds.length > 0 || session.summary.limit_usd != null) && (
+            <SessionSummaryButton summary={session.summary} />
+          )}
+        </div>
       </header>
 
       {loadError && <Alert message={monitoringError(loadError)} />}
@@ -307,7 +305,35 @@ export function MonitoringWorkspace() {
             if (turn.kind === "message") return <MessagePrimitive.Root className="chat-message-row"><UserTurn>{turn.content}</UserTurn></MessagePrimitive.Root>;
             if (turn.kind === "reply") return <MessagePrimitive.Root className="chat-message-row"><FocoTurn><p className="chat-followup">{turn.content}</p></FocoTurn></MessagePrimitive.Root>;
             if (turn.kind === "decision") return <MessagePrimitive.Root className="chat-message-row"><DecisionTurn record={turn.record} /></MessagePrimitive.Root>;
-            if (turn.kind === "result") return <MessagePrimitive.Root className="chat-message-row"><FocoTurn><MonitoringResults result={turn.result} /></FocoTurn></MessagePrimitive.Root>;
+            if (turn.kind === "result") return <MessagePrimitive.Root className="chat-message-row"><FocoTurn>
+              <MonitoringResults result={turn.result}>
+                {turn.current && session.status === "completed" && Boolean(turn.result.tweet_reviews?.length) && (
+                  <ReclassificationForm classifiers={session.proposal?.classification_options ?? ["local"]}
+                    busy={isLocked} onSubmit={(request) => void update(() => proposeAnalysis(id, request), "saving")} />
+                )}
+              </MonitoringResults>
+            </FocoTurn></MessagePrimitive.Root>;
+            if (turn.kind === "review") {
+              const { review } = turn;
+              const splitPath = review.split_topic_path;
+              return <MessagePrimitive.Root className="chat-message-row"><FocoTurn>
+                <p className="chat-followup">{review.reason}</p>
+                {review.trace && Boolean(review.trace_spans?.length) && (
+                  <details className="monitor-review"><summary>Ver ejecución de la autorrevisión</summary>
+                    <TraceTimeline summary={review.trace} spans={review.trace_spans ?? []} labels={executionLabels} />
+                  </details>
+                )}
+                {turn.current && mayRequestSuggestion && !session.pending_analysis && (
+                  <p className="chat-followup">Si querés seguir, escribí «Prepará la búsqueda sugerida».</p>
+                )}
+                {turn.current && splitPath && !session.pending_analysis && session.status === "completed" && (
+                  <button type="button" className="secondary-button" disabled={isLocked}
+                    onClick={() => void update(() => proposeAnalysis(id, { kind: "split_topic", topic_path: splitPath }), "saving")}>
+                    Preparar división del tópico {splitPath}
+                  </button>
+                )}
+              </FocoTurn></MessagePrimitive.Root>;
+            }
             if (turn.kind === "analysis") {
               const { proposal, execution } = turn;
               const title = proposal.scope.kind === "split_topic" ? "Dividir tópico" : "Reclasificar mensajes";
@@ -355,37 +381,6 @@ export function MonitoringWorkspace() {
           }}</ThreadPrimitive.Messages>
           {session.status === "rejected" && <p className="monitor-thread-note">La búsqueda no se ejecutó.</p>}
           {session.error && <Alert message={session.error} />}
-          {session.review && (
-            <FocoTurn>
-              <p className="chat-followup">{session.review.reason}</p>
-              {session.review.trace && Boolean(session.review.trace_spans?.length) && (
-                <details className="monitor-review"><summary>Ver ejecución de la autorrevisión</summary>
-                  <TraceTimeline summary={session.review.trace} spans={session.review.trace_spans ?? []} labels={executionLabels} />
-                </details>
-              )}
-              {session.review.next_scope && !session.pending_analysis && (
-                <button type="button" className="secondary-button" disabled={isLocked}
-                  onClick={() => void update(() => proposeNextSearch(id), "saving")}>
-                  Preparar otra búsqueda
-                </button>
-              )}
-              {session.review.split_topic_path && !session.pending_analysis && session.status === "completed" && (
-                <button type="button" className="secondary-button" disabled={isLocked}
-                  onClick={() => void update(() => proposeAnalysis(id, { kind: "split_topic", topic_path: session.review?.split_topic_path ?? "" }), "saving")}>
-                  Preparar división del tópico {session.review.split_topic_path}
-                </button>
-              )}
-            </FocoTurn>
-          )}
-          {session.status === "completed" && Boolean(session.result?.tweet_reviews?.length) && (
-            <FocoTurn><ReclassificationForm
-              classifiers={session.proposal?.classification_options ?? ["local"]} busy={isLocked}
-              onSubmit={(request) => void update(() => proposeAnalysis(id, request), "saving")}
-            /></FocoTurn>
-          )}
-          {session.summary && (session.summary.rounds.length > 0 || session.summary.limit_usd !== null) && (
-            <FocoTurn><SessionSummary summary={session.summary} /></FocoTurn>
-          )}
           <ThreadPrimitive.ScrollToBottom className="chat-scroll-button" aria-label="Ir al último mensaje">
             <ArrowDown aria-hidden="true" />
           </ThreadPrimitive.ScrollToBottom>
@@ -393,10 +388,20 @@ export function MonitoringWorkspace() {
         </ThreadPrimitive.Viewport>
       )}
       <div className="chat-compose-dock">
+        <div className="chat-progress-message" role="status" aria-live="polite" aria-atomic="true">
+          {statusBusy && statusLabel && <FocoTurn>
+            <span className="monitor-status">
+              <span className="monitor-status-spinner" aria-hidden="true" />
+              {statusLabel}
+            </span>
+          </FocoTurn>}
+        </div>
         <SituationComposer
           readOnly={!maySend}
           busy={action === "planning" || action === "replying"}
-          hint={session && !session.use_llm
+          hint={session && !session.use_llm && mayRequestSuggestion
+            ? "Escribí «Prepará la búsqueda sugerida» para seguir."
+            : session && !session.use_llm
             ? status === "draft" ? "Este borrador se creó sin IA. Iniciá una nueva sesión." : "Usá los controles de esta sesión."
             : status === "draft" ? undefined
               : status ? composerHints[status] : loadError ? "Abrí otra sesión para continuar." : "Cargando sesión…"}
@@ -410,6 +415,37 @@ export function MonitoringWorkspace() {
 const classifierLabels: Record<Classifier, string> = {
   local: "Reglas locales", structured: "Modelo con salida estructurada", decisions: "API Decisions",
 };
+
+function SessionSummaryButton({ summary }: { summary: MonitoringSummary }) {
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const open = hovered || pinned;
+  useEffect(() => {
+    if (!open) return;
+    function closeOnEscape(event: globalThis.KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const button = trigger.current;
+      if (button?.parentElement?.contains(document.activeElement)) button.focus();
+      setPinned(false);
+      setHovered(false);
+    }
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [open]);
+  return <div className="chat-summary-disclosure"
+    onPointerEnter={(event) => { if (event.pointerType === "mouse") setHovered(true); }}
+    onPointerLeave={() => setHovered(false)}
+    onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setPinned(false); }}>
+    <button ref={trigger} type="button" className="secondary-button chat-summary-trigger" aria-expanded={open} aria-controls={id}
+      onClick={() => {
+        if (pinned) setHovered(false);
+        setPinned(!pinned);
+      }}>Resumen de la sesión</button>
+    <div id={id} className="chat-summary-popover" hidden={!open}><SessionSummary summary={summary} /></div>
+  </div>;
+}
 
 function SessionSummary({ summary }: { summary: MonitoringSummary }) {
   return <section className="monitor-proposal" aria-label="Resumen de la sesión">
@@ -471,7 +507,7 @@ const executionLabels = {
   analysis_error: "Error de análisis",
 };
 
-function MonitoringResults({ result }: { result: PilotResult }) {
+function MonitoringResults({ result, children }: { result: PilotResult; children?: ReactNode }) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [view, setView] = useState<"topics" | "tweets" | "coverage" | "execution">("topics");
   const [versionId, setVersionId] = useState("");
@@ -493,7 +529,7 @@ function MonitoringResults({ result }: { result: PilotResult }) {
   const emptyMessage = {
     no_matches: "La búsqueda no encontró mensajes en el alcance aprobado.",
     no_relevant: "Los mensajes recuperados quedaron fuera del análisis por relevancia.",
-    source_error: "La descarga quedó incompleta y no hay mensajes para analizar.",
+    source_error: "TwitterAPI.io devolvió un error y no se pudo completar la descarga.",
     incomplete_search: "La descarga quedó incompleta y no hay mensajes para analizar.",
     analysis_error: "Se guardó el detalle de la descarga. El análisis no pudo completarse.",
     succeeded: null,
@@ -523,7 +559,11 @@ function MonitoringResults({ result }: { result: PilotResult }) {
         </select></label>
       )}
       {emptyMessage && <p className="chat-result-notice">{emptyMessage}</p>}
-      {result.live_coverage?.partial && <p className="chat-result-notice">La descarga tuvo cobertura parcial.</p>}
+      {result.live_coverage?.partial && stats.status !== "source_error" && (
+        <p className="chat-result-notice">{result.live_coverage.provider_error
+          ? "TwitterAPI.io devolvió un error. Los resultados cubren solo lo que se pudo descargar."
+          : "La descarga tuvo cobertura parcial."}</p>
+      )}
       {stats.status === "degraded" && <p className="monitor-thread-note">El análisis terminó con algunos pasos sin IA.</p>}
       <div className="chat-result-views" role="group" aria-label="Vistas del resultado">
         {views.map(({ id, label }) => (
@@ -566,6 +606,7 @@ function MonitoringResults({ result }: { result: PilotResult }) {
           ? <TraceTimeline summary={trace} spans={result.trace_spans} labels={executionLabels} />
           : <p className="inline-empty">Esta búsqueda no tiene pasos de ejecución guardados.</p>)}
       </div>
+      {children}
     </section>
   );
 }

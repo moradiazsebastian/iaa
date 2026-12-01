@@ -3,6 +3,8 @@
 `main` es la versión desplegada en Vercel: la app web, la API y la CLI. Nadie hace push
 directo a `main`. Todo cambio entra por una rama y un pull request.
 
+Si trabajás con un agente, empezá por [AGENTS.md](AGENTS.md).
+
 ## Flujo
 
 ```bash
@@ -51,6 +53,7 @@ la preview de Vercel corren en cada pull request.
 
 - [ ] `pytest -q` pasa
 - [ ] `ruff check` y `ruff format` sin cambios pendientes
+- [ ] `README.md`, `AGENTS.md` y `docs/roadmap.md` reflejan el estado después del cambio
 - [ ] Si cambiaste un archivo de `src/`, actualizaste su doc en `docs/`
 - [ ] Si agregaste una carpeta o archivo en la raíz, lo sumaste a `.gitignore` (es una lista blanca)
 - [ ] Sin API keys ni datos reales en el commit (`.env` y `data/` reales no se suben)

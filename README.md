@@ -1,9 +1,9 @@
 ﻿# Foco Social
 
-Agente para **detección de tópicos en redes sociales** (X/Twitter). Dada una temática y una
-granularidad, busca mensajes relevantes, los agrupa en tópicos y subtópicos, los nombra y
-describe con un LLM, y marca cada mensaje con su tópico para calcular qué proporción del
-total representa cada uno.
+**Foco Social** analiza conversaciones de X (Twitter) y de datasets locales. En el chat
+describís la situación, revisás el plan y aprobás la búsqueda. El orquestador clasifica los
+mensajes, detecta tópicos y revisa si conviene reformular la búsqueda, cubrir otro período o
+dividir un tópico. También podés usar Análisis rápido (legacy) o la CLI.
 
 Construido con **LangGraph / LangChain**. El proveedor de LLM es configurable.
 
@@ -12,7 +12,7 @@ Construido con **LangGraph / LangChain**. El proveedor de LLM es configurable.
 Requiere Python 3.10+.
 
 ```bash
-git clone <url-del-repo> && cd foco-social
+git clone https://github.com/moradiazsebastian/iaa.git && cd iaa
 python -m venv .venv
 # Windows:      .venv\Scripts\activate
 # macOS/Linux:  source .venv/bin/activate
@@ -65,7 +65,7 @@ Cada ejecución crea `runs/<fecha>-<tipo>-<tema>/` con:
 
 En Linux/macOS hay atajos en el `Makefile` (`make run THEME="..."`, `make test`, ...).
 
-## Cómo funciona
+## Cómo funciona el análisis por CLI
 
 ```
 START → plan_queries → retrieve → split_topic ⟲ (mientras queden tópicos por subdividir) → END
@@ -81,8 +81,8 @@ START → plan_queries → retrieve → split_topic ⟲ (mientras queden tópico
      de dos centroides);
    - si no se llegó a la profundidad pedida, cada tópico vuelve a la cola para buscar subtópicos.
 
-El LLM nunca ve todos los mensajes: el costo crece con la cantidad de tópicos, no con la de
-mensajes. Este diseño responde al riesgo de costo y límites de contexto del proyecto.
+Para nombrar tópicos, el LLM recibe muestras. La reasignación de mensajes ambiguos tiene un
+tope configurable. En el chat, la clasificación por mensaje aplica sus propios límites.
 
 ### Métodos de detección de tópicos
 
@@ -113,7 +113,7 @@ Todas implementan `TweetSource.search(keywords, since, until, limit)` (`src/foco
 
 - `StaticSource`: dataset estático; también expone `sql()` de solo lectura.
 - `ReplaySource`: simula tiempo real reproduciendo el dataset por timestamp (`advance()` mueve el reloj).
-- Para la API de X: implementar otra clase con el mismo método `search`.
+- `TwitterApiSource`: descarga de X con TwitterAPI.io a partir de consultas y límites aprobados en el chat.
 
 ## Evaluación
 
@@ -130,11 +130,13 @@ matched_accuracy ≈ 0.59. El LLM debería superar esta línea de base.
 
 | variable | default | |
 |---|---|---|
-| `LLM_PROVIDER` | `anthropic` | `anthropic`, `openai`, `groq`, `ollama` o `none` |
+| `LLM_PROVIDER` | `anthropic` | `anthropic`, `openai`, `google_genai`, `groq`, `ollama` o `none` |
 | `LLM_MODEL` | `claude-opus-5-5` | cualquier modelo del proveedor elegido |
 | `LLM_EFFORT` | `low` | esfuerzo de razonamiento (solo Anthropic) |
 | `LLM_CACHE` | `true` | caché en disco de respuestas del LLM (`.cache/`) |
 | `DATA_PATH` | `data/sample/tweets.csv` | |
+| `TWITTERAPI_IO_API_KEY` | sin configurar | habilita la búsqueda en vivo de X en el chat |
+| `MONITORING_MAX_COST_USD` | sin límite | presupuesto acumulado de las sesiones nuevas |
 | `TOPIC_MODEL` | `kmeans` | `kmeans`, `lda` o `bertopic` |
 | `EMBEDDINGS` | `tfidf` | solo para `kmeans`; `sentence-transformers` requiere `pip install -e ".[embeddings]"` |
 | `MAX_LLM_REASSIGN` | `120` | máximo de mensajes dudosos u outliers que reclasifica el LLM por nivel |
@@ -142,7 +144,7 @@ matched_accuracy ≈ 0.59. El LLM debería superar esta línea de base.
 | `LANGSMITH_TRACING` | `false` | opcional: trazas en LangSmith con `LANGSMITH_API_KEY` |
 
 Para Groq (modelos abiertos por API, con plan gratuito): `LLM_PROVIDER=groq`,
-`LLM_MODEL=openai/gpt-oss-120b` y `GROQ_API_KEY`. Es el LLM que usa la app web.
+`LLM_MODEL=openai/gpt-oss-120b` y `GROQ_API_KEY`. La app web usa los proveedores configurados en la API.
 
 Para usar el proveedor que ya tenés, configurá `LLM_PROVIDER`, `LLM_MODEL` y una sola clave:
 `OPENAI_API_KEY` para `openai`, `ANTHROPIC_API_KEY` para `anthropic`, o `GOOGLE_API_KEY`
@@ -184,14 +186,28 @@ Si se cambia un prompt o el modelo, la clave de la caché cambia y se vuelve a l
 
 ## App web
 
-Además de la CLI, el agente se expone como API HTTP (`src/foco_social/api.py`, FastAPI) para
-una interfaz web desplegada en Vercel. La CLI no depende de ella. Para correrla en local:
+El **Chat** abre en `/`, **Historial** en `/historial` y **Análisis rápido (legacy)** en `/analisis`.
+El historial reúne tus sesiones y las corridas de análisis rápido. La etapa en curso aparece al
+final del chat, arriba de la caja de texto. Los resultados muestran las versiones de tópicos
+y la cobertura. El botón de resumen en el encabezado muestra el aporte y costo de cada ronda.
+Si el agente sugiere otra búsqueda, podés pedirle que la prepare por chat. Si el proveedor
+falla, el resultado señala la falla de la descarga. La clasificación prioriza Decisions si está
+configurado, después un modelo con salida estructurada y luego reglas locales al armar el plan.
+
+La web usa Next.js con assistant-ui, la API usa FastAPI y el historial se guarda en Supabase en
+producción. Para ejecutar la app completa en local, prepará Python, Node.js 22 y pnpm, configurá
+`DATABASE_URL` para el historial y aplicá las migraciones:
 
 ```bash
-uvicorn foco_social.api:app --reload --port 8000   # documentación en /docs
+foco db upgrade
+uvicorn foco_social.api:app --reload --port 8000   # terminal 1, desde la raíz
+# terminal 2, desde la raíz
+cd web
+pnpm install
+pnpm dev
 ```
 
-Endpoints, despliegue y límites en [docs/web.md](docs/web.md).
+La web queda en `http://localhost:3000`. Ver [configuración local, endpoints y despliegue](docs/web.md).
 
 ## Estructura
 
@@ -201,6 +217,7 @@ Ver [docs/](docs/README.md) para una explicación de cada archivo.
 src/foco_social/
   cli.py            comandos foco run | eval | repro | compare | make-sample
   api.py            API HTTP (FastAPI) para la app web
+  monitoring*.py    orquestación, acciones y resumen de las sesiones del chat
   runner.py         ejecuta el grafo y guarda resultados
   config.py         configuración (.env)
   llm.py            LLM vía LangChain + salida estructurada + caché
@@ -208,13 +225,14 @@ src/foco_social/
   schemas.py        modelos de datos y esquemas de salida del LLM
   clustering.py     vectorización + KMeans
   observability.py  trazas de cada corrida (spans, costo, presupuesto)
-  db/               base de datos de la app web (Supabase): corridas y trazas
+  db/               persistencia y migraciones: sesiones, corridas y trazas
   trace_view.py     árbol y resumen de una traza (foco trace)
   topic_models.py   métodos de tópicos intercambiables (KMeans, LDA, BERTopic)
   graph/            estado, nodos y armado del grafo LangGraph
-  sources/          fuentes de datos (estática, replay)
+  sources/          fuentes de datos (estática, replay, TwitterAPI.io)
   evaluation/       métricas y generador de datos sintéticos
 tests/              tests sin red (el LLM se simula)
+web/                app Next.js con assistant-ui y pruebas de frontend
 data/sample/        dataset sintético de ejemplo
 api/index.py        entrypoint de Vercel (solo importa la API)
 vercel.json         configuración de Vercel
@@ -222,7 +240,7 @@ vercel.json         configuración de Vercel
 
 ## Desarrollo
 
-Flujo de ramas y pull requests: [CONTRIBUTING.md](CONTRIBUTING.md).
+Ver [instrucciones para agentes](AGENTS.md), [flujo de contribución](CONTRIBUTING.md) y [pendientes](docs/roadmap.md). Mantené el README y las instrucciones actualizados con cada cambio.
 
 ```bash
 pytest -q
