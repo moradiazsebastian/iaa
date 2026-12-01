@@ -39,6 +39,7 @@ from foco_social.monitoring import (
 )
 from foco_social.monitoring_actions import AnalysisRequest
 from foco_social.monitoring_stream import stream_session
+from foco_social.monitoring_worker import expire_monitoring_job
 from foco_social.runner import run_analysis
 from foco_social.schemas import KeywordPlan, Topic
 from foco_social.sources import StaticSource
@@ -222,7 +223,7 @@ def options() -> Options:
         history_available=store is not None,
         auth_required=settings.auth_enabled,
         live_search_available=bool(settings.twitterapi_io_api_key),
-        background_methods=sorted(background),
+        background_methods=sorted(background & {"kmeans", "lda", "bertopic"}),
     )
 
 
@@ -505,7 +506,11 @@ def create_session(req: SessionCreate, monitor: Monitor) -> MonitoringSession:
 
 @app.get("/api/sessions/{session_id}")
 def get_session(session_id: str, monitor: Monitor) -> MonitoringSession:
-    state, _ = monitor.store.load(session_id)
+    state, revision = monitor.store.load(session_id)
+    try:
+        expire_monitoring_job(monitor.store, state, revision)
+    except SessionConflict:
+        state, _ = monitor.store.load(session_id)
     return state
 
 

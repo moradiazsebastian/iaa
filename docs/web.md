@@ -202,6 +202,13 @@ en orden de ejecución. Los ejemplos usan la versión vigente del tópico salvo 
 indique una anterior. Las cifras, los extractos y sus referencias salen del resultado
 guardado en la sesión. Estas consultas se ejecutan sin aprobación.
 
+Las propuestas nuevas prefieren BERTopic. El plan muestra el método antes de la
+aprobación. En despliegues con worker compatible, la búsqueda aprobada se guarda en cola
+y el chat consulta su avance. En local, BERTopic puede ejecutarse en la API si están
+instaladas las dependencias. Si al armar el plan no hay BERTopic, el plan ofrece KMeans.
+La división de un tópico existente sigue usando la herramienta de subdivisión dinámica.
+El inicio directo por API sin UUID conserva KMeans.
+
 La espera de aprobación se guarda como estado en la base y no mantiene una petición
 abierta. La aprobación reclama la propuesta de forma atómica antes de lanzar el grafo
 actual. Repetir una aprobación devuelve el estado guardado. La ejecución del piloto

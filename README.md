@@ -199,6 +199,8 @@ Antes de proponer el primer plan, el chat también puede responder preguntas o p
 imprescindibles. El historial conserva ese intercambio.
 Con los resultados guardados, podés pedir cifras de una ronda, comparar dos rondas o ver
 ejemplos de un tópico desde el chat.
+El chat prefiere BERTopic para agrupar. Lo ejecuta en un worker compatible o en la API local
+si tiene las dependencias. El plan muestra KMeans cuando BERTopic no está disponible.
 El texto del agente puede llegar en fragmentos. La explicación del primer plan refleja la propuesta
 validada y aparece antes de los controles de aprobación. Los tópicos nuevos se nombran en español.
 Análisis rápido admite corridas en segundo plano y BERTopic cuando un worker está

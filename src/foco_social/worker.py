@@ -15,6 +15,18 @@ from sqlalchemy.exc import SQLAlchemyError
 from foco_social.api import RunRequest, _execute_run, _settings
 from foco_social.db import DatabaseSink, RunStore, get_engine
 from foco_social.llm import validate_analysis_llm
+from foco_social.monitoring import (
+    MONITORING_BERTOPIC,
+    MONITORING_BERTOPIC_LIVE,
+    SessionConflict,
+    SessionStore,
+)
+from foco_social.monitoring_worker import (
+    claim_monitoring_job,
+    execute_monitoring_job,
+    expire_monitoring_job,
+    fail_monitoring_job,
+)
 
 log = logging.getLogger(__name__)
 POLL_SECONDS = 2
@@ -43,6 +55,20 @@ def execute_job(database_url: str, worker_id: str, job: dict) -> None:
         store.fail_run(run_id, str(exc), worker_id=worker_id)
 
 
+def execute_session_job(database_url: str, worker_id: str, job: dict) -> None:
+    store = SessionStore(get_engine(database_url), job["owner_id"])
+    state, revision = store.load(job["id"])
+    if not state.worker_job or state.worker_job.claimed_by != worker_id:
+        return
+    try:
+        if not expire_monitoring_job(store, state, revision):
+            execute_monitoring_job(store, state, revision, _settings())
+    except SessionConflict as exc:
+        state, revision = store.load(job["id"])
+        if state.worker_job and state.worker_job.claimed_by == worker_id:
+            fail_monitoring_job(store, state, revision, str(exc))
+
+
 def supervise_job(
     store,
     database_url: str,
@@ -52,16 +78,38 @@ def supervise_job(
     stop: Event,
     max_seconds: int,
 ) -> None:
+    session_mode = "owner_id" in job
     process = multiprocessing.get_context("spawn").Process(
-        target=execute_job, args=(database_url, worker_id, job)
+        target=execute_session_job if session_mode else execute_job,
+        args=(database_url, worker_id, job),
     )
     process.start()
     run_id = job["id"]
     deadline = monotonic() + max_seconds
     next_heartbeat = 0.0
+    session_store = SessionStore(store.engine, job["owner_id"]) if session_mode else None
+
+    def owns_job() -> bool:
+        if session_store:
+            state, revision = session_store.load(run_id)
+            return bool(
+                state.worker_job
+                and state.worker_job.claimed_by == worker_id
+                and not expire_monitoring_job(session_store, state, revision)
+            )
+        return store.worker_owns_run(run_id, worker_id)
+
+    def fail_job(reason: str) -> None:
+        if session_store:
+            state, revision = session_store.load(run_id)
+            if state.worker_job and state.worker_job.claimed_by == worker_id:
+                fail_monitoring_job(session_store, state, revision, reason)
+        else:
+            store.fail_run(run_id, reason, worker_id=worker_id)
+
     try:
         while process.is_alive():
-            if not store.worker_owns_run(run_id, worker_id):
+            if not owns_job():
                 break
             if stop.is_set() or monotonic() >= deadline:
                 reason = (
@@ -69,15 +117,15 @@ def supervise_job(
                     if stop.is_set()
                     else "La corrida superó el tiempo máximo del worker."
                 )
-                store.fail_run(run_id, reason, worker_id=worker_id)
+                fail_job(reason)
                 break
             if monotonic() >= next_heartbeat:
                 store.heartbeat(worker_id, methods)
                 next_heartbeat = monotonic() + HEARTBEAT_SECONDS
             stop.wait(POLL_SECONDS)
-        store.fail_run(
-            run_id, "El proceso de análisis terminó sin guardar el resultado.", worker_id=worker_id
-        )
+        fail_job("El proceso de análisis terminó sin guardar el resultado.")
+    except SessionConflict:
+        log.info("El estado de la sesión cambió mientras el worker ejecutaba la corrida.")
     finally:
         if process.is_alive():
             process.terminate()
@@ -102,7 +150,9 @@ def main() -> None:
     store = RunStore(get_engine(database_url))
     methods = ["kmeans", "lda"]
     if find_spec("bertopic"):
-        methods.append("bertopic")
+        methods.extend(["bertopic", MONITORING_BERTOPIC])
+        if settings.twitterapi_io_api_key:
+            methods.append(MONITORING_BERTOPIC_LIVE)
     worker_id = uuid4().hex
     stop = Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())
@@ -116,7 +166,10 @@ def main() -> None:
                     store.heartbeat(worker_id, methods)
                     store.expire_worker_runs()
                     next_heartbeat = monotonic() + HEARTBEAT_SECONDS
-                if job := store.claim_run(worker_id, methods):
+                job = claim_monitoring_job(store.engine, worker_id, methods)
+                if job is None:
+                    job = store.claim_run(worker_id, methods)
+                if job:
                     supervise_job(
                         store,
                         database_url,

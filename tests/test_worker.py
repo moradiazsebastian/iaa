@@ -3,11 +3,13 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
-from foco_social import api
+from foco_social import analysis_tools, api, monitoring
+from foco_social import worker as analysis_worker
 from foco_social.db import RunStore, get_engine
 from foco_social.db import store as run_store
 from foco_social.db.migrate import upgrade
@@ -61,6 +63,98 @@ def test_queued_request_runs_in_a_separate_worker_process(queue):
     assert client.get(f"/api/runs/{run_id}/trace").json()["spans"]
     assert client.post("/api/runs", json=submission).json()["status"] == "succeeded"
     assert client.post(f"/api/runs/{run_id}/cancel").status_code == 409
+
+
+def test_approved_chat_search_runs_bertopic_once_on_the_worker(queue, monkeypatch):
+    client, runs = queue
+    capability = monitoring.MONITORING_BERTOPIC
+    runs.heartbeat("ready", ["bertopic", capability])
+    calls = []
+    fit = analysis_tools.fit_topics
+
+    def group(texts, count, settings):
+        calls.append(settings.topic_model)
+        return fit(texts, count, settings.model_copy(update={"topic_model": "kmeans"}))
+
+    monkeypatch.setattr(analysis_tools, "fit_topics", group)
+    session = client.post("/api/sessions", json={"use_llm": False}).json()
+    path = f"/api/sessions/{session['id']}"
+    prepared = client.post(
+        f"{path}/messages",
+        json={"id": str(uuid4()), "content": "Elecciones", "keywords": ["debate", "voto"]},
+    ).json()
+    proposal = prepared["proposal"]
+    assert proposal["topic_backend"] == "bertopic_worker"
+    assert analysis_worker.claim_monitoring_job(runs.engine, "first", [capability]) is None
+    approval = {"proposal_id": proposal["id"], "action": "approve"}
+    queued = client.post(f"{path}/decisions", json=approval).json()
+    assert queued["status"] == "running" and queued["execution_step"] == "queued"
+    assert "worker_job" not in queued and calls == []
+    assert client.post(f"{path}/decisions", json=approval).json() == queued
+    job = analysis_worker.claim_monitoring_job(runs.engine, "first", [capability])
+    assert job["id"] == session["id"]
+    assert analysis_worker.claim_monitoring_job(runs.engine, "second", [capability]) is None
+    settings = api._settings()
+    analysis_worker.execute_session_job(settings.database_url, "second", job)
+    assert calls == []
+    analysis_worker.execute_session_job(settings.database_url, "first", job)
+    done = client.get(path).json()
+    assert done["status"] == "completed"
+    assert done["result"]["topics"]
+    assert calls == ["bertopic"]
+    assert len(done["decisions"]) == 1
+
+    action = client.post(
+        f"{path}/analysis-actions", json={"kind": "reclassify", "classification": "local"}
+    ).json()["pending_analysis"]
+    queued_again = client.post(
+        f"{path}/decisions", json={"proposal_id": action["id"], "action": "approve"}
+    ).json()
+    assert queued_again["execution_step"] == "queued"
+    job = analysis_worker.claim_monitoring_job(runs.engine, "first", [capability])
+    analysis_worker.execute_session_job(settings.database_url, "first", job)
+    revised = client.get(path).json()
+    assert revised["result"]["topic_version_id"] == action["id"]
+    assert revised["result"]["topic_versions"][0]["id"] == proposal["id"]
+    assert revised["pending_analysis"] is None
+    assert calls == ["bertopic", "bertopic"]
+
+
+@pytest.mark.parametrize("installed, method", [(True, "bertopic"), (False, "kmeans")])
+def test_chat_uses_bertopic_locally_and_kmeans_if_unavailable(
+    queue, monkeypatch, installed, method
+):
+    client, _ = queue
+    monkeypatch.setattr(monitoring, "find_spec", lambda _: installed)
+    session = client.post("/api/sessions", json={"use_llm": False}).json()
+    prepared = client.post(
+        f"/api/sessions/{session['id']}/messages",
+        json={"id": str(uuid4()), "content": "Elecciones", "keywords": ["debate", "voto"]},
+    ).json()
+    assert prepared["proposal"]["topic_backend"] == method
+
+
+def test_stale_queued_chat_search_is_failed_without_reclaiming(queue):
+    client, runs = queue
+    capability = monitoring.MONITORING_BERTOPIC
+    runs.heartbeat("ready", [capability])
+    session = client.post("/api/sessions", json={"use_llm": False}).json()
+    path = f"/api/sessions/{session['id']}"
+    prepared = client.post(
+        f"{path}/messages",
+        json={"id": str(uuid4()), "content": "Elecciones", "keywords": ["debate"]},
+    ).json()
+    client.post(
+        f"{path}/decisions", json={"proposal_id": prepared["proposal"]["id"], "action": "approve"}
+    ).raise_for_status()
+    store = monitoring.SessionStore(runs.engine, None)
+    state, revision = store.load(session["id"])
+    state.worker_job.deadline = datetime.now(timezone.utc) - timedelta(seconds=1)
+    store.save(state, revision)
+    failed = client.get(path).json()
+    assert failed["status"] == "failed" and "Venció" in failed["error"]
+    assert failed["result"] is None and failed["execution_step"] is None
+    assert analysis_worker.claim_monitoring_job(runs.engine, "first", [capability]) is None
 
 
 def test_background_can_be_cancelled_with_one_claim_and_cannot_be_reopened(queue):
