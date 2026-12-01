@@ -288,8 +288,8 @@ export function MonitoringWorkspace() {
           <div className="monitor-status-region" role="status" aria-live="polite" aria-atomic="true">
             {statusLabel && !statusBusy && <span className="monitor-status">{statusLabel}</span>}
           </div>
-          {session?.summary && (session.summary.rounds.length > 0 || session.summary.limit_usd != null) && (
-            <SessionSummaryButton summary={session.summary} />
+          {session?.summary && (session.summary.rounds.length > 0 || session.summary.limit_usd != null || session.initial_exploration) && (
+            <SessionSummaryButton summary={session.summary} exploration={session.initial_exploration} />
           )}
         </div>
       </header>
@@ -416,7 +416,10 @@ const classifierLabels: Record<Classifier, string> = {
   local: "Reglas locales", structured: "Modelo con salida estructurada", decisions: "API Decisions",
 };
 
-function SessionSummaryButton({ summary }: { summary: MonitoringSummary }) {
+function SessionSummaryButton({ summary, exploration }: {
+  summary: MonitoringSummary;
+  exploration?: MonitoringSession["initial_exploration"];
+}) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const [hovered, setHovered] = useState(false);
@@ -443,11 +446,14 @@ function SessionSummaryButton({ summary }: { summary: MonitoringSummary }) {
         if (pinned) setHovered(false);
         setPinned(!pinned);
       }}>Resumen de la sesión</button>
-    <div id={id} className="chat-summary-popover" hidden={!open}><SessionSummary summary={summary} /></div>
+    <div id={id} className="chat-summary-popover" hidden={!open}><SessionSummary summary={summary} exploration={exploration} /></div>
   </div>;
 }
 
-function SessionSummary({ summary }: { summary: MonitoringSummary }) {
+function SessionSummary({ summary, exploration }: {
+  summary: MonitoringSummary;
+  exploration?: MonitoringSession["initial_exploration"];
+}) {
   return <section className="monitor-proposal" aria-label="Resumen de la sesión">
     <h3>Resumen de la sesión</h3>
     <p>{formatNumber(summary.rounds.length)} rondas · {formatNumber(summary.unique_messages)} mensajes únicos · {formatNumber(summary.unique_relevant)} relevantes</p>
@@ -458,6 +464,7 @@ function SessionSummary({ summary }: { summary: MonitoringSummary }) {
     <details className="monitor-review">
       <summary>Ver aporte de las rondas y costos</summary>
       <p>Descargas {formatUsd(summary.download_cost_usd)} · IA {formatUsd(summary.llm_cost_usd)} en {formatNumber(summary.llm_calls)} llamadas</p>
+      {exploration && <p>Exploración inicial en X · {formatNumber(exploration.coverage.unique)} mensajes de contexto · {formatUsd(summary.exploration_cost_usd ?? 0)}</p>}
       <ol>{summary.rounds.map((round, index) => <li key={round.search_id}>
         <strong>Ronda {index + 1}</strong> · {formatNumber(round.new_messages)} mensajes nuevos de {formatNumber(round.unique_messages)} recuperados
         {round.new_relevant != null && ` · ${formatNumber(round.new_relevant)} relevantes detectados por primera vez`}

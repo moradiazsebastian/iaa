@@ -44,6 +44,86 @@ def decide(client, state, action, **fields):
     )
 
 
+@pytest.mark.parametrize(
+    ("http_status", "budget", "expected_requests"),
+    [(200, None, 1), (503, None, 1), (200, 0.001, 0)],
+)
+def test_initial_x_exploration_is_bounded_and_never_executes_plan(
+    client, monkeypatch, http_status, budget, expected_requests
+):
+    import httpx
+
+    from foco_social.sources import twitterapi
+
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake-tweet-test")
+    monkeypatch.setattr(twitterapi._pacer, "wait", lambda *args: True)
+    calls = []
+
+    def download(_, url, *, params, timeout):
+        calls.append(params)
+        assert "(Banco Central)" in params["query"] and timeout <= 4
+        assert "cursor" not in params
+        published_at = int(params["query"].split("until_time:")[1]) - 60
+        return httpx.Response(
+            http_status,
+            request=httpx.Request("GET", url),
+            json={
+                "tweets": [
+                    {
+                        "id": str(i),
+                        "text": "#TasaNueva",
+                        "createdAt": datetime.fromtimestamp(published_at, timezone.utc).isoformat(),
+                    }
+                    for i in (1, 2)
+                ],
+                "has_next_page": True,
+                "next_cursor": "not-used",
+            },
+        )
+
+    class Planner:
+        def __init__(self, settings):
+            pass
+
+        def structured(self, schema, system, user, *, task):
+            assert ("#tasanueva" in system) == (http_status == 200 and expected_requests == 1)
+            return schema(
+                theme="Banco Central",
+                keywords=["Banco Central"],
+                reason="Contexto",
+                since=None,
+                until=None,
+                search_kind="event",
+                window_hours=8,
+                period_reason="Evento reciente",
+            )
+
+    monkeypatch.setattr(httpx.Client, "get", download)
+    monkeypatch.setattr(monitoring, "LLM", Planner)
+    monkeypatch.setattr(
+        monitoring, "run_analysis", lambda *a, **kw: pytest.fail("descarga sin aprobación")
+    )
+    state = client.post(
+        "/api/sessions", json={"source": "twitterapi", "max_cost_usd": budget}
+    ).json()
+    path = f"/api/sessions/{state['id']}"
+    payload = {"content": "¿Qué anunció el Banco Central hoy?"}
+    state = client.post(f"{path}/messages", json=payload).json()
+    assert state["status"] == "awaiting_approval" and state["result"] is None
+    assert state["summary"]["rounds"] == []
+    if expected_requests:
+        assert state["initial_exploration"]["coverage"]["requests"] == 1
+    else:
+        assert state["initial_exploration"] is None
+    assert client.post(f"{path}/messages", json=payload).status_code == 409
+    assert len(calls) == expected_requests
+    assert state["summary"]["exploration_cost_usd"] == (
+        0.0003 if http_status == 200 and expected_requests else 0
+    )
+
+
 def test_edit_requires_new_approval_and_result_survives_reconnection(client):
     state = pilot(client)
     assert state["status"] == "awaiting_approval" and state["result"] is None

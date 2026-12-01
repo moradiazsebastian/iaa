@@ -42,6 +42,7 @@ from foco_social.monitoring_actions import (
     ReclassifyRequest,
     SplitTopicRequest,
 )
+from foco_social.monitoring_exploration import InitialExploration, exploration_clause, explore_x
 from foco_social.monitoring_summary import MonitoringSummary, RoundEvidence, summarize_session
 from foco_social.monitoring_topics import eligible_topics, split_monitoring_topic
 from foco_social.observability import MemorySink, Tracer, use_tracer
@@ -51,8 +52,10 @@ from foco_social.sources import StaticSource
 from foco_social.sources.static import normalize
 from foco_social.sources.twitterapi import (
     MAX_LIVE_TWEETS,
+    MAX_PAGE_ROWS,
     MAX_PLAN_REQUESTS,
     MAX_REQUESTS,
+    PRICE_PER_ROW,
     RECENT_WINDOW,
     LiveCoverage,
     LiveSearchPlan,
@@ -80,6 +83,7 @@ Status = Literal[
 Source = Literal["dataset", "twitterapi"]
 ExecutionStep = Literal[
     "preparing_search",
+    "exploring_x",
     "downloading",
     "classifying",
     "grouping",
@@ -417,6 +421,7 @@ class MonitoringSession(BaseModel):
     source: Source = "dataset"
     status: Status = "draft"
     execution_step: ExecutionStep | None = None
+    initial_exploration: InitialExploration | None = None
     messages: list[Situation] = Field(default_factory=list)
     proposal: Proposal | None = None
     decisions: list[RecordedDecision] = Field(default_factory=list)
@@ -448,6 +453,7 @@ class MonitoringSession(BaseModel):
                 ),
             ],
             self.max_cost_usd,
+            self.initial_exploration.coverage.estimated_cost_usd if self.initial_exploration else 0,
         )
 
 
@@ -586,6 +592,27 @@ class MonitoringService:
         state.execution_step = "preparing_search"
         revision = self.store.save(state, revision)
         try:
+            if (
+                state.use_llm
+                and message.keywords is None
+                and message.source == "twitterapi"
+                and self.settings.monitoring_x_exploration
+                and (
+                    state.max_cost_usd is None or state.max_cost_usd > MAX_PAGE_ROWS * PRICE_PER_ROW
+                )
+                and (clause := exploration_clause(message.content)) is not None
+            ):
+                validate_llm_task(self._run_settings(state), "orchestrate")
+                state.execution_step = "exploring_x"
+                revision = self.store.save(state, revision)
+                state.initial_exploration = explore_x(
+                    self.settings,
+                    clause,
+                    datetime.now(timezone.utc),
+                    yesterday="ayer" in normalize(message.content).split(),
+                )
+                state.execution_step = "preparing_search"
+                revision = self.store.save(state, revision)
             scope, reason = self._plan(state, message)
             state.proposal = self._proposal(state, scope, reason, select_classifier=True)
             state.status = "awaiting_approval"
@@ -1294,6 +1321,14 @@ class MonitoringService:
                 zone = _zone(message.time_zone)
                 reference = now.astimezone(zone)
                 context = f"Ahora: {reference.isoformat()} ({zone})."
+                exploration = state.initial_exploration
+                if exploration and exploration.terms:
+                    context += (
+                        "\nHashtags observados en una muestra breve de X: "
+                        + ", ".join(exploration.terms)
+                        + ". Usalos como pistas si coinciden con la situación, no como evidencia "
+                        "de cobertura. Conservá las fechas y restricciones del usuario."
+                    )
                 intent = llm.structured(
                     LivePilotIntent,
                     f"{PLAN_PROMPT}\n{context}\n{LIVE_TIMING_PROMPT}\n{LIVE_QUERY_PROMPT}",

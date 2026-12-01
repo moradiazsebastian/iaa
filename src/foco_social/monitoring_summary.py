@@ -36,6 +36,7 @@ class MonitoringSummary(BaseModel):
     unique_relevant: int
     llm_cost_usd: float
     download_cost_usd: float
+    exploration_cost_usd: float = 0
     known_total_usd: float
     llm_calls: int
     cost_complete: bool
@@ -56,6 +57,7 @@ def summarize_session(
     rounds: list[RoundEvidence],
     additional_traces: list[dict],
     limit_usd: float | None,
+    exploration_cost_usd: float = 0,
 ) -> MonitoringSummary:
     seen, relevant, topic_labels = set(), set(), set()
     contributions = []
@@ -86,7 +88,7 @@ def summarize_session(
     traces = [*[item.trace for item in rounds], *additional_traces]
     llm_cost = round(sum(trace.get("cost_usd", 0) or 0 for trace in traces), 6)
     download_cost = round(sum(item.live.estimated_cost_usd for item in rounds if item.live), 6)
-    total = round(llm_cost + download_cost, 6)
+    total = round(llm_cost + download_cost + exploration_cost_usd, 6)
     complete = all(trace.get("cost_complete") is True for trace in traces)
     return MonitoringSummary(
         rounds=contributions,
@@ -94,6 +96,7 @@ def summarize_session(
         unique_relevant=len(relevant),
         llm_cost_usd=llm_cost,
         download_cost_usd=download_cost,
+        exploration_cost_usd=exploration_cost_usd,
         known_total_usd=total,
         llm_calls=sum(trace.get("llm_calls", 0) or 0 for trace in traces),
         cost_complete=complete,

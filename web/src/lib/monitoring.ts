@@ -4,7 +4,7 @@ import type { Topic, TraceSpan, TraceSummary, TweetAssignment } from "@/lib/type
 export type Classifier = "local" | "structured" | "decisions";
 export type TweetSource = "dataset" | "twitterapi";
 export type LiveSearchClause = { mode: "all" | "phrase"; terms: string[] };
-export type ExecutionStep = "preparing_search" | "downloading" | "classifying" | "grouping" | "reviewing" | "splitting" | "reclassifying";
+export type ExecutionStep = "preparing_search" | "exploring_x" | "downloading" | "classifying" | "grouping" | "reviewing" | "splitting" | "reclassifying";
 
 interface LiveQuery {
   query: string;
@@ -178,6 +178,11 @@ export interface MonitoringSession {
   pending_analysis?: AnalysisProposal | null;
   analysis_executions?: AnalysisExecution[];
   summary?: MonitoringSummary;
+  initial_exploration?: {
+    coverage: LiveCoverage;
+    terms: string[];
+    references: string[];
+  } | null;
 }
 
 export interface MonitoringSummary {
@@ -186,6 +191,7 @@ export interface MonitoringSummary {
   unique_relevant: number;
   llm_cost_usd: number;
   download_cost_usd: number;
+  exploration_cost_usd?: number;
   known_total_usd: number;
   llm_calls: number;
   cost_complete: boolean;

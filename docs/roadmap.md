@@ -153,7 +153,7 @@ pedir por texto. Ver [guía del chat](web.md#sesiones-de-monitoreo).
 | 5.3 ◐ | **Intervención del analista.** Ya existen aprobaciones durables por propuesta. Queda evaluar interrupciones dentro de corridas en segundo plano cuando se implemente el worker. |
 | 5.4 | **Valoración por tópico** (👍/👎 y comentario), guardada en una tabla `feedback`. Es el KPI de precisión del PR/FAQ. |
 | 5.5 | **Respaldo en tiempo de ejecución.** Si Decisions falla, el lote usa reglas locales. Queda evaluar el modelo estructurado como alternativa intermedia cuando alcance el presupuesto. |
-| 5.6 | **Contexto para la primera consulta.** Para casos recientes o ambiguos, medir el aporte de una exploración de una página en X. Incorporar capacidades web nativas del proveedor de orquestación cuando permitan acotar llamadas y costo. Guardar la traza, evitar duplicaciones y conservar la aprobación para la descarga del plan. |
+| 5.6 ◐ | **Contexto para la primera consulta.** El chat explora una página en X ante un evento reciente con una entidad identificable, dentro del presupuesto de la sesión. Queda medir el aporte sobre eventos etiquetados. |
 | 5.7 | **Streaming del texto del agente.** Agregar un flujo SSE para respuestas conversacionales y luego extenderlo a la explicación de propuestas. Validar y guardar cada propuesta antes de exponer sus controles. Verificar reconexión, deduplicación y streaming real a través de Vercel. |
 
 **Terminado cuando:** un analista ajusta las keywords antes de buscar, conversa sobre el

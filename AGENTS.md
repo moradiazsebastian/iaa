@@ -27,6 +27,7 @@ Antes de cerrar cualquier cambio, revisá y mantené actualizados `README.md`, e
 - El chat usa TwitterAPI.io cuando hay una clave configurada y recurre al dataset local si falta. La división y la reclasificación pueden reutilizar el corpus guardado. El resultado expone versiones, ejecución, cobertura y costos acumulados por sesión.
 - Los ajustes de monitoreo de este checkout sincronizan etiquetas del plan, muestran la etapa en curso como último mensaje arriba de la caja de texto, mantienen cada sugerencia en su ronda y distinguen una falla del proveedor de una búsqueda vacía. Consultá Git y Vercel para determinar si esos ajustes están publicados.
 - El resumen se abre desde el encabezado del chat. La reclasificación se ofrece en el resultado vigente. Una búsqueda sugerida se puede preparar con texto y conserva su propia aprobación antes de descargar.
+- La primera propuesta puede usar una exploración de una página en X para obtener contexto de un evento reciente identificable. Se registra por separado y cuenta contra el presupuesto de la sesión.
 - Análisis rápido (legacy) y la CLI siguen disponibles. Vercel sirve la web y la API, y Supabase guarda sesiones, corridas y trazas. La revisión del esquema verificada en producción es `0006`.
 
 ## Pendientes
@@ -34,6 +35,6 @@ Antes de cerrar cualquier cambio, revisá y mantené actualizados `README.md`, e
 - Mejorar la validación del análisis con datos etiquetados y comparar precisión, latencia y costo por proveedor y etapa.
 - Revisar la caída durante la ejecución de Decisions a modelo estructurado antes de usar reglas locales, cuando alcance el presupuesto.
 - Incorporar trabajos en segundo plano para corridas largas y BERTopic en la web.
-- Evaluar una exploración inicial acotada para contextualizar las consultas y sumar streaming al texto del agente. Ver pasos 5.6 y 5.7 del roadmap.
+- Medir cuánto aporta la exploración inicial a las consultas y sumar streaming al texto del agente. Ver pasos 5.6 y 5.7 del roadmap.
 - Ampliar las acciones de tópicos con renombrado, unión y valoración, manteniendo versiones y aprobaciones.
 - Definir cuotas por usuario y retención de datos y trazas. Ver el [roadmap](docs/roadmap.md) para el detalle.

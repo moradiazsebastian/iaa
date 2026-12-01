@@ -6,6 +6,7 @@ type SessionStatus = Pick<MonitoringSession, "status" | "execution_step">;
 
 const executionLabels: Record<ExecutionStep, string> = {
   preparing_search: "Preparando el plan de búsqueda…",
+  exploring_x: "Explorando una muestra de X…",
   downloading: "Descargando mensajes de la fuente…",
   classifying: "Clasificando los mensajes recuperados…",
   grouping: "Agrupando los mensajes por tópico…",

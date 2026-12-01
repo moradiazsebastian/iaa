@@ -193,6 +193,8 @@ y la cobertura. El botón de resumen en el encabezado muestra el aporte y costo 
 Si el agente sugiere otra búsqueda, podés pedirle que la prepare por chat. Si el proveedor
 falla, el resultado señala la falla de la descarga. La clasificación prioriza Decisions si está
 configurado, después un modelo con salida estructurada y luego reglas locales al armar el plan.
+Ante un evento reciente identificable, el primer plan puede usar una muestra de una página
+de X como contexto. La descarga del plan se aprueba en el chat.
 
 La web usa Next.js con assistant-ui, la API usa FastAPI y el historial se guarda en Supabase en
 producción. Para ejecutar la app completa en local, prepará Python, Node.js 22 y pnpm, configurá

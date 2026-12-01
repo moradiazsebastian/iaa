@@ -148,6 +148,14 @@ la fecha. Si el evento es reciente y no se puede fechar, propone una ventana rec
 horas. Los siete días quedan como valor de respaldo para monitoreo general o sin IA.
 Los períodos más largos se muestrean en ventanas de un día.
 
+Al armar el primer plan, el chat puede explorar una página de X si el mensaje indica
+un evento reciente e identifica una cuenta, un hashtag, un nombre compuesto o una sigla.
+La exploración usa una ventana corta y una solicitud como máximo, sin reintentos ni
+aprobación. Su costo estimado se incluye en el presupuesto de la sesión y se muestra
+por separado en el resumen. Los hashtags repetidos orientan las consultas del plan.
+La descarga para el análisis sigue sujeta a aprobación. Configurá
+`MONITORING_X_EXPLORATION=false` para desactivar la exploración.
+
 Para los planes en vivo con IA, el orquestador propone alternativas combinando términos
 que pueden aparecer separados o en distinto orden. Reservá comillas para frases exactas.
 En **Editar plan**, escribí una alternativa por línea. Si el piloto incluye menos de
