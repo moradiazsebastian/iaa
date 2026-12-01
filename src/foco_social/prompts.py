@@ -28,7 +28,8 @@ una descripción de una oración que capture el tema común.
 - Los nombres deben distinguir los grupos entre sí: evitá nombres casi iguales.
 - Basate en el contenido de los mensajes, no solo en las palabras frecuentes.
 - Los mensajes con más likes y de autores con más seguidores suelen ser más representativos.
-- Escribí en el idioma de los mensajes.
+- Escribí todos los nombres y descripciones en español, incluso si todos los mensajes
+  están en inglés u otro idioma. Conservá los nombres propios y hashtags cuando sean relevantes.
 - Devolvé exactamente un elemento por cada cluster_id recibido."""
 
 ASSIGN_SYSTEM = """Sos un analista de redes sociales. Recibís una lista de tópicos y una lista

@@ -26,7 +26,9 @@ export function monitoringTurns(session: MonitoringSession): MonitoringTurn[] {
   }
   const planReplies = new Map<string, MonitoringTurn>();
   const appendPlan = (proposal: PilotProposal, current: boolean, replaced?: boolean) => {
-    const narration = proposal.id === session.initial_plan_id ? session.initial_narration : null;
+    const narration = proposal.id === session.initial_plan_id
+      ? session.initial_plan_explanation ?? session.initial_narration
+      : null;
     if (narration) {
       turns.push({ kind: "reply", id: initialPlanReplyId, content: narration });
     }

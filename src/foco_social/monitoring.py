@@ -425,6 +425,7 @@ class MonitoringSession(BaseModel):
     execution_step: ExecutionStep | None = None
     initial_exploration: InitialExploration | None = None
     initial_narration: str | None = None
+    initial_plan_explanation: str | None = None
     initial_plan_id: str | None = None
     stream_review: bool = False
     messages: list[Situation] = Field(default_factory=list)
@@ -623,7 +624,9 @@ class MonitoringService:
                 revision = self.store.save(state, revision)
             scope, reason = self._plan(state, message)
             state.proposal = self._proposal(state, scope, reason, select_classifier=True)
-            state.initial_narration = self._narrate(state, reason)
+            state.initial_plan_explanation = _explain_plan(state.proposal, message.time_zone)
+            if state.stream_review:
+                state.initial_narration = state.initial_plan_explanation
             state.initial_plan_id = state.proposal.id
             state.status = "awaiting_approval"
         except SessionConflict as exc:
@@ -637,6 +640,8 @@ class MonitoringService:
             )
         state.execution_step = None
         self.store.save(state, revision)
+        if state.initial_plan_explanation and (emit := text_emitter()) is not None:
+            emit(state.initial_plan_explanation)
         return state
 
     def propose_next_search(self, session_id: str) -> MonitoringSession:
@@ -1643,6 +1648,28 @@ def _zone(time_zone: str):
         return ZoneInfo(time_zone)
     except (ValueError, ZoneInfoNotFoundError):
         return timezone.utc
+
+
+def _explain_plan(proposal: Proposal, time_zone: str) -> str:
+    scope = proposal.scope
+    zone = _zone(time_zone)
+
+    def local_date(value: datetime) -> str:
+        return value.astimezone(zone).strftime("%d/%m/%Y a las %H:%M")
+
+    period = "sin filtro de fechas"
+    dates = []
+    if scope.since:
+        dates.append(f"desde el {local_date(scope.since)}")
+    if scope.until:
+        dates.append(f"hasta el {local_date(scope.until)}")
+    if dates:
+        period = f"{' '.join(dates)} ({zone})"
+    source = "X (Twitter) mediante TwitterAPI.io" if proposal.live_search else "el dataset local"
+    return (
+        f"Te propongo buscar hasta {scope.max_tweets} mensajes en {source}, {period}. "
+        "Podés ajustar el plan o aprobarlo para iniciar la búsqueda."
+    )
 
 
 def _followup_scope(proposal: Proposal, intent: FollowupIntent) -> PilotScope | None:

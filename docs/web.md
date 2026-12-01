@@ -185,8 +185,9 @@ recupera el estado de la sesión. Los clientes JSON pueden seguir usando los mis
 endpoints. Si se corta la conexión, la interfaz consulta la sesión y conserva el ID
 del turno para un eventual reintento. Cuando hay un tope explícito de gasto, el chat
 usa el texto validado que ya produjo el orquestador, sin otra llamada de narración.
-La narración del primer plan queda como un mensaje del agente antes del widget de
-búsqueda. El historial conserva ese orden al volver a abrir la sesión.
+La explicación del primer plan usa la fuente, el límite y las fechas de la propuesta validada.
+Se guarda en `initial_plan_explanation` y aparece en una entrada anterior al widget de búsqueda.
+Los tópicos nuevos se nombran en español aunque el corpus esté en otro idioma.
 
 La espera de aprobación se guarda como estado en la base y no mantiene una petición
 abierta. La aprobación reclama la propuesta de forma atómica antes de lanzar el grafo

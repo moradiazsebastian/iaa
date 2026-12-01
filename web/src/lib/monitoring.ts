@@ -165,6 +165,7 @@ export interface MonitoringSession {
   execution_step?: ExecutionStep | null;
   messages: { content: string; keywords: string[] | null }[];
   initial_narration?: string | null;
+  initial_plan_explanation?: string | null;
   initial_plan_id?: string | null;
   proposal: PilotProposal | null;
   decisions: RecordedDecision[];
