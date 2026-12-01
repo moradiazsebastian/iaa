@@ -1035,6 +1035,111 @@ def test_chat_prepares_a_suggested_search_without_executing_it(client, monkeypat
     assert client.post(f"{path}/turns", json=request).json() == prepared
 
 
+def test_orchestrator_reads_only_saved_rounds_and_topic_versions(client, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake")
+    owner = User(id=str(uuid4()), email="owner@example.com")
+    monkeypatch.setitem(api.app.dependency_overrides, current_user, lambda: owner)
+    created = client.post("/api/sessions", json={}).json()
+    path = f"/api/sessions/{created['id']}"
+    prepared = client.post(
+        f"{path}/messages", json={"content": "Debate", "keywords": ["debate"]}
+    ).json()
+    monitor = api._monitoring(owner)
+    state, revision = monitor.store.load(created["id"])
+    proposal = state.proposal
+    topic = monitoring.Topic(
+        path="1",
+        name="Transporte",
+        description="",
+        level=1,
+        n_tweets=1,
+        share_of_parent=1,
+        share_of_total=1,
+        sample_tweet_ids=["c", "a"],
+    )
+    first = monitoring.PilotResult(
+        topics=[topic],
+        assignments=[
+            {"id": "a", "topic_path": "1", "text": "Primer mensaje"},
+            {"id": "b", "topic_path": "2", "text": "Ejemplo histórico"},
+        ],
+        stats={},
+        trace={},
+        topic_versions=[
+            monitoring.TopicRevision(
+                id="original", topics=[topic], assignments={"a": "2", "b": "1"}
+            )
+        ],
+    )
+    state.previous_pilots = [
+        monitoring.PreviousPilot(proposal=proposal.model_copy(update={"id": "first"}), result=first)
+    ]
+    state.result = first.model_copy(
+        update={
+            "assignments": [first.assignments[0], {"id": "c", "topic_path": "1", "text": "Otro"}]
+        }
+    )
+    state.status = "completed"
+    monitor.store.save(state, revision)
+    requests = {
+        "Conteos": {"kind": "round_metrics", "round_number": 1},
+        "Compará": {"kind": "compare_rounds", "round_number": 2, "other_round_number": 1},
+        "Ejemplo": {
+            "kind": "topic_samples",
+            "round_number": 1,
+            "topic_path": "1",
+            "topic_version_id": "original",
+            "limit": 1,
+        },
+        "Otra ronda": {"kind": "round_metrics", "round_number": 12},
+    }
+
+    class Orchestrator:
+        def __init__(self, settings):
+            pass
+
+        def structured(self, schema, system, user, *, task):
+            context = json.loads(user)
+            assert context["context"]["saved_evidence"]["round_count"] == 2
+            assert all(
+                "Ejemplo histórico" not in (turn["assistant"] or "")
+                for turn in context["context"]["recent_turns"]
+            )
+            return schema(
+                action="read_evidence",
+                reply="Número inventado",
+                since=None,
+                until=None,
+                keywords=None,
+                live_clauses=None,
+                evidence=requests[context["message"]],
+            )
+
+    monkeypatch.setattr(monitoring, "LLM", Orchestrator)
+    for prompt, expected in [
+        ("Conteos", "2 mensajes únicos guardados"),
+        ("Compará", "Mensajes en común: 1"),
+        ("Ejemplo", "«Ejemplo histórico» (mensaje b)"),
+        ("Otra ronda", "Rondas disponibles: 1 a 2"),
+    ]:
+        request = {"id": str(uuid4()), "proposal_id": prepared["proposal"]["id"], "content": prompt}
+        response = client.post(f"{path}/turns", json=request)
+        assert response.is_success
+        saved = response.json()
+        reply = saved["turns"][-1]["reply"]
+        assert expected in reply and "Número inventado" not in reply and "mensaje c" not in reply
+        assert saved["status"] == "completed" and saved["decisions"] == []
+        assert saved["pending_analysis"] is None
+        assert saved["proposal"]["id"] == proposal.id
+        assert saved["result"]["assignments"] == state.result.assignments
+        assert client.post(f"{path}/turns", json=request).json() == saved
+
+    other = User(id=str(uuid4()), email="other@example.com")
+    monkeypatch.setitem(api.app.dependency_overrides, current_user, lambda: other)
+    assert client.post(f"{path}/turns", json=request).status_code == 404
+
+
 def test_orchestrator_plans_from_message_without_search(client, monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "openai")
     monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
