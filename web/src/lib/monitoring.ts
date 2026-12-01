@@ -4,7 +4,7 @@ import type { Topic, TraceSpan, TraceSummary, TweetAssignment } from "@/lib/type
 export type Classifier = "local" | "structured" | "decisions";
 export type TweetSource = "dataset" | "twitterapi";
 export type LiveSearchClause = { mode: "all" | "phrase"; terms: string[] };
-export type ExecutionStep = "queued" | "queued_grouping" | "grouped" | "labeling" | "preparing_search" | "exploring_x" | "downloading" | "classifying" | "grouping" | "reviewing" | "splitting" | "reclassifying";
+export type ExecutionStep = "queued" | "queued_grouping" | "queued_explorer" | "exploring_topics" | "grouped" | "labeling" | "preparing_search" | "exploring_x" | "downloading" | "classifying" | "grouping" | "reviewing" | "splitting" | "reclassifying";
 
 interface LiveQuery {
   query: string;
@@ -98,6 +98,7 @@ export interface PilotProposal {
 
 export type AnalysisRequest =
   | {kind: "split_topic"; topic_path: string}
+  | {kind: "explore_topics"; round_number?: number | null; sample_size?: number}
   | {kind: "reclassify"; classification: Classifier; sentiment_target?: string | null};
 
 export interface AnalysisProposal {
@@ -119,6 +120,10 @@ export interface AnalysisExecution {
   reason: string;
   trace?: Omit<TraceSummary, "errors"> | null;
   trace_spans?: TraceSpan[];
+  explorer_topics?: {
+    topic_id: number; count: number; pct: number; name: string;
+    description?: string | null; keywords: string[]; representative_docs: string[];
+  }[] | null;
 }
 
 export interface TweetReview {
@@ -174,7 +179,7 @@ export interface MonitoringSession {
   result: PilotResult | null;
   error: string | null;
   review?: {
-    reason: string; narration?: string | null; next_scope: PilotScope | null; split_topic_path?: string | null;
+    reason: string; narration?: string | null; next_scope: PilotScope | null; split_topic_path?: string | null; explorer_suggested?: boolean;
     trace?: Omit<TraceSummary, "errors"> | null; trace_spans?: TraceSpan[];
   } | null;
   previous_pilots?: { proposal: PilotProposal; result: PilotResult; review?: MonitoringSession["review"] }[];

@@ -8,5 +8,10 @@
 !data/
 !data/sample/
 !data/sample/**
+!.agents/
+!.agents/skills/
+!.agents/skills/bertopic-explorer/
+!.agents/skills/bertopic-explorer/scripts/
+!.agents/skills/bertopic-explorer/scripts/topic_modeling.py
 **/__pycache__
 **/.env*

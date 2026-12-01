@@ -36,8 +36,9 @@ escribible para la caché de UMAP.
 
 1. Aplicá la revisión `0007` de Supabase. El workflow manual de migración ofrece
    `upgrade-0007` y `inspect` consulta la revisión y RLS.
-2. Construí y publicá la imagen definida en `Dockerfile.worker`. Incluye PyTorch para CPU
-   y el modelo de embeddings multilingüe predeterminado.
+2. Inicializá `.agents/skills/bertopic-explorer` con `git submodule update --init` y
+   construí la imagen definida en `Dockerfile.worker`. La imagen incluye ambos modelos
+   de embeddings y anuncia `monitoring_bertopic_explorer` cuando encuentra la skill.
 3. Ejecutá la imagen en un Cloud Run worker pool con una instancia y, para empezar,
    2 vCPU y 4 GB de memoria. Configurá la conexión a Supabase y las credenciales del LLM
    como secretos para Análisis rápido. Usá el mismo dataset y las mismas rutas de modelos que usa la API para ese flujo.

@@ -160,6 +160,7 @@ pedir por texto. Ver [guía del chat](web.md#sesiones-de-monitoreo).
 | 5.9 ✓ | **Consultas sobre resultados guardados.** El chat puede consultar cifras, comparar rondas y mostrar ejemplos de una versión de un tópico. |
 | 5.10 ◐ | **BERTopic en el chat.** La API descarga y clasifica el corpus. El worker de Cloud Run ejecuta la agrupación y la API termina el análisis. El cambio está desplegado. Queda verificar una búsqueda real en producción. |
 | 5.11 ✓ | **BERTopic Explorer.** La skill de Facundo Calabró está disponible como submódulo para explorar muestras de corpus locales sin una consulta previa. [BERTopic Explorer](../README.md#bertopic-explorer). |
+| 5.12 ◐ | **Exploración desde el chat.** El agente puede proponer una muestra de una ronda guardada y el worker ejecuta la skill original tras la aprobación. Queda verificar la imagen actualizada en producción. |
 
 **Terminado cuando:** un analista ajusta las keywords antes de buscar, conversa sobre el
 resultado, une dos tópicos desde el chat y deja su valoración, y todo queda en la traza y en

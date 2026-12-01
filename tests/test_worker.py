@@ -10,11 +10,13 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from foco_social import analysis_tools, api, monitoring, monitoring_worker
+from foco_social import analysis_tools, api, monitoring, monitoring_explorer, monitoring_worker
 from foco_social import worker as analysis_worker
 from foco_social.db import RunStore, get_engine
 from foco_social.db import store as run_store
 from foco_social.db.migrate import upgrade
+from foco_social.monitoring_actions import ExplorerTopic
+from foco_social.monitoring_explorer import EXPLORER_CAPABILITY
 from foco_social.topic_models import TopicFit
 
 
@@ -201,6 +203,191 @@ def test_worker_groups_a_live_corpus_without_a_twitterapi_key(queue, monkeypatch
     assert len(done["result"]["tweet_reviews"]) == 16
     names = [span["name"] for span in done["result"]["trace_spans"]]
     assert names.count("fit.bertopic") == 1 and names.count("review_tweets") == 1
+
+
+def test_chat_explorer_requires_approval_and_keeps_the_original_round(queue, monkeypatch):
+    client, runs = queue
+    session = client.post("/api/sessions", json={"use_llm": False}).json()
+    path = f"/api/sessions/{session['id']}"
+    plan = client.post(
+        f"{path}/messages", json={"content": "Debate", "keywords": ["debate", "voto"]}
+    ).json()["proposal"]
+    run = client.post(
+        f"{path}/decisions", json={"proposal_id": plan["id"], "action": "approve"}
+    ).json()
+    assert run["status"] == "completed"
+    requests = []
+
+    def explore(texts):
+        requests.append(texts)
+        assert len(texts) == 20
+        return [
+            ExplorerTopic(
+                topic_id=0,
+                count=20,
+                pct=100,
+                keywords=["debate"],
+                representative_docs=texts[:1],
+            )
+        ]
+
+    monkeypatch.setattr(monitoring_worker, "explore_topics", explore)
+    body = {"kind": "explore_topics", "round_number": 1, "sample_size": 20}
+    assert client.post(f"{path}/analysis-actions", json=body).status_code == 409
+    runs.heartbeat("explorer", [EXPLORER_CAPABILITY])
+    proposed = client.post(f"{path}/analysis-actions", json=body).json()
+    assert proposed["status"] == "awaiting_approval"
+    action = proposed["pending_analysis"]
+    assert action["messages"] == 20 and action["scope"]["round_number"] == 1
+    assert not analysis_worker.claim_monitoring_job(runs.engine, "worker", [EXPLORER_CAPABILITY])
+    assert not requests
+    approval = {"proposal_id": action["id"], "action": "approve"}
+    queued = client.post(f"{path}/decisions", json=approval).json()
+    assert queued["execution_step"] == "queued_explorer"
+    assert client.post(f"{path}/decisions", json=approval).json() == queued
+    assert not analysis_worker.claim_monitoring_job(
+        runs.engine, "basic", [monitoring.MONITORING_BERTOPIC]
+    )
+    job = analysis_worker.claim_monitoring_job(runs.engine, "worker", [EXPLORER_CAPABILITY])
+    analysis_worker.execute_session_job(api._settings().database_url, "worker", job)
+    done = client.post(f"{path}/resume-grouping").json()
+    assert done["status"] == "completed" and done["result"] == run["result"]
+    assert done["analysis_executions"][-1]["explorer_topics"][0]["name"] == "Tópico exploratorio 1"
+    assert client.post(f"{path}/resume-grouping").json() == done
+    assert len(requests) == 1
+
+
+def test_explorer_adapter_invokes_the_original_entrypoint_with_only_the_sample(
+    tmp_path, monkeypatch
+):
+    import csv
+    import json
+
+    script = tmp_path / "topic_modeling.py"
+    script.touch()
+    monkeypatch.setattr(monitoring_explorer, "EXPLORER_SCRIPT", script)
+
+    def load(path):
+        assert path == str(script)
+
+        def run(args):
+            assert args.sample is None and args.slow is False
+            with Path(args.input).open(encoding="utf-8", newline="") as stream:
+                assert list(csv.DictReader(stream)) == [
+                    {"id": "0", "text": 'Debate, "tren"'},
+                    {"id": "1", "text": "Escuelas\nprimarias"},
+                ]
+            (Path(args.out_dir) / "topics_summary.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "topic_id": -1,
+                            "count": 2,
+                            "pct": 100,
+                            "keywords": [],
+                            "representative_docs": [],
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+        return {"cmd_run": run}
+
+    monkeypatch.setattr(monitoring_explorer.runpy, "run_path", load)
+    assert (
+        monitoring_explorer.explore_topics(['Debate, "tren"', "Escuelas\nprimarias"])[0].count == 2
+    )
+
+
+def test_chat_orchestrator_prepares_explorer_in_natural_language(queue, monkeypatch):
+    client, runs = queue
+    created = client.post("/api/sessions", json={"use_llm": False}).json()
+    path = f"/api/sessions/{created['id']}"
+    plan = client.post(
+        f"{path}/messages", json={"content": "Debate", "keywords": ["debate", "voto"]}
+    ).json()["proposal"]
+    client.post(
+        f"{path}/decisions", json={"proposal_id": plan["id"], "action": "approve"}
+    ).raise_for_status()
+    store = monitoring.SessionStore(runs.engine, None)
+    state, revision = store.load(created["id"])
+    state.use_llm = True
+    store.save(state, revision)
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test")
+    runs.heartbeat("explorer", [EXPLORER_CAPABILITY])
+
+    def intent(self, state, proposal, request):
+        fields = {"reply": "", "since": None, "until": None, "keywords": None, "live_clauses": None}
+        if request.content == "Dale":
+            return monitoring.FollowupIntent(
+                action="approve", confirmation="unconditional", **fields
+            )
+        return monitoring.FollowupIntent(
+            action="explore_topics", explorer_round=1, explorer_sample=25, **fields
+        )
+
+    monkeypatch.setattr(monitoring.MonitoringService, "_followup_intent", intent)
+    proposed = client.post(
+        f"{path}/turns",
+        json={
+            "id": str(uuid4()),
+            "proposal_id": plan["id"],
+            "content": "¿Hay temas que no vimos en la primera ronda? Explorá 25 mensajes.",
+        },
+    ).json()
+    action = proposed["pending_analysis"]
+    assert proposed["status"] == "awaiting_approval" and action["messages"] == 25
+    assert action["max_llm_calls"] == 1
+    assert not analysis_worker.claim_monitoring_job(runs.engine, "worker", [EXPLORER_CAPABILITY])
+    approved = client.post(
+        f"{path}/turns",
+        json={
+            "id": str(uuid4()),
+            "proposal_id": action["id"],
+            "content": "Dale",
+        },
+    ).json()
+    assert approved["execution_step"] == "queued_explorer"
+
+    class Labeler:
+        def __init__(self, settings):
+            pass
+
+        def structured(self, schema, system, user, *, task):
+            assert task == "label_topics" and "en español" in system
+            assert "Train timetables" in user
+            return schema.model_validate(
+                {
+                    "topics": [
+                        {
+                            "cluster_id": 0,
+                            "name": "Horarios de trenes",
+                            "description": "Cambios de horario.",
+                        }
+                    ]
+                }
+            )
+
+    monkeypatch.setattr(monitoring, "LLM", Labeler)
+    monkeypatch.setattr(
+        monitoring_worker,
+        "explore_topics",
+        lambda texts: [
+            ExplorerTopic(
+                topic_id=0,
+                count=len(texts),
+                pct=100,
+                keywords=["trains"],
+                representative_docs=["Train timetables"],
+            )
+        ],
+    )
+    job = analysis_worker.claim_monitoring_job(runs.engine, "worker", [EXPLORER_CAPABILITY])
+    analysis_worker.execute_session_job(api._settings().database_url, "worker", job)
+    result = client.post(f"{path}/resume-grouping").json()
+    assert result["analysis_executions"][-1]["explorer_topics"][0]["name"] == "Horarios de trenes"
 
 
 @pytest.mark.parametrize("installed, method", [(True, "bertopic"), (False, "kmeans")])

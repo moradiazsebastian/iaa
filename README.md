@@ -112,7 +112,8 @@ etiquetados reales.
 [BERTopic Explorer](https://github.com/fcalabrow/skill-bertopic), de Facundo Calabró,
 es la skill del repositorio para explorar un corpus local sin partir de una consulta.
 Puede tomar una muestra aleatoria, limpiar los tweets y guardar un resumen de los
-tópicos con ejemplos. El chat y el worker usan el flujo de monitoreo de Foco Social.
+tópicos con ejemplos. Desde el chat podés pedir «Explorá otros temas en la primera ronda».
+El agente propone una muestra para aprobar y el worker ejecuta la skill sobre los mensajes guardados.
 
 La skill es un submódulo fijado a una revisión. Para probarla desde la raíz del
 repositorio, usá Python 3.11 o superior y `uv`. `uv` prepara un entorno propio con
