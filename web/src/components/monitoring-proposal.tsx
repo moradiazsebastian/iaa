@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import { Check, Pencil } from "lucide-react";
 import { formatNumber, formatUsd } from "@/lib/format";
 import type { Classifier, Decision, LiveSearchClause, PilotProposal } from "@/lib/monitoring";
-import { editedDateTime, localDateTime, splitKeywords, validKeywords } from "@/lib/monitoring-input";
+import { editedDateTime, effectiveSearchLabels, localDateTime, splitKeywords, validKeywords } from "@/lib/monitoring-input";
 
 function dateLabel(value: string) {
   return new Intl.DateTimeFormat("es-AR", { dateStyle: "medium", timeStyle: "short" })
@@ -29,6 +29,7 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
   const [error, setError] = useState("");
   const { scope } = proposal;
   const live = scope.source === "twitterapi";
+  const searchLabels = effectiveSearchLabels(scope);
   const maxTweets = scope.source === "twitterapi" ? 80 : 300;
   const [classifier, setClassifier] = useState<Classifier>(scope.classification ?? "local");
   const models = [...new Set(Object.values(proposal.models))];
@@ -119,6 +120,7 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
           <div className="field-block">
             <label htmlFor="pilot-keywords">Palabras clave</label>
             <textarea id="pilot-keywords" name="keywords" required rows={3} defaultValue={scope.keywords.join(", ")} />
+            {live && <p className="monitor-thread-note">Si hay alternativas, estas palabras se usan para analizar los mensajes. Editá las alternativas para cambiar la consulta en X.</p>}
           </div>
           {live && (
             <>
@@ -164,8 +166,8 @@ export function MonitoringProposal({ proposal, pending, busy, onDecision }: Prop
       ) : (
         <>
           {proposal.reason && <p className="monitor-reason">{proposal.reason}</p>}
-          <ul className="monitor-keywords" aria-label="Palabras clave">
-            {scope.keywords.map((word, index) => <li key={`${word}-${index}`}>{word}</li>)}
+          <ul className="monitor-keywords" aria-label={live ? "Alternativas de búsqueda en X" : "Palabras clave"}>
+            {searchLabels.map((label, index) => <li key={`${label}-${index}`}>{label}</li>)}
           </ul>
           <dl className="monitor-facts">
             <div><dt>Fuente</dt><dd>{proposal.dataset}</dd></div>

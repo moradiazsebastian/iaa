@@ -3,6 +3,7 @@
 import json
 import re
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime
 from typing import Literal
 
@@ -81,6 +82,8 @@ class ReviewedSource:
         key: str | None,
         previous_reviews: dict[str, TweetReview] | None = None,
         review_all: bool = False,
+        on_progress: Callable[[Literal["downloading", "classifying", "grouping"]], None]
+        | None = None,
     ):
         self.source = source
         self.llm = llm
@@ -92,6 +95,7 @@ class ReviewedSource:
         self.key = key
         self.previous_reviews = previous_reviews or {}
         self.review_all = review_all
+        self.on_progress = on_progress
         self.reviews: list[TweetReview] = []
         self.coverage: Coverage | None = None
 
@@ -102,7 +106,11 @@ class ReviewedSource:
         until: datetime | None = None,
         limit: int = 1000,
     ) -> list[Tweet]:
+        if self.on_progress:
+            self.on_progress("downloading")
         found = self.source.search(keywords, since=since, until=until, limit=limit)
+        if found and self.on_progress:
+            self.on_progress("classifying")
         by_id = {}
         for tweet in found:
             by_id.setdefault(tweet.id, tweet)
@@ -158,6 +166,8 @@ class ReviewedSource:
                 classified=self.coverage.classified_by_model,
                 reused=len(reused),
             )
+        if included and self.on_progress:
+            self.on_progress("grouping")
         return included
 
     def _local(self, tweet: Tweet, phrases: list[re.Pattern]) -> TweetReview:

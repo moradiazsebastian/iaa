@@ -287,6 +287,19 @@ class TwitterApiSource:
                     coverage.retry_after_seconds = None
                 try:
                     payload = response.json()
+                    if not isinstance(payload, dict):
+                        raise TypeError("Respuesta inválida")
+                    if (
+                        payload.get("error")
+                        or payload.get("errors")
+                        or payload.get("success") is False
+                        or str(payload.get("status", "")).strip().casefold()
+                        in {"error", "failed", "failure"}
+                    ):
+                        charged_rows += 1
+                        window.status = "provider_error"
+                        coverage.provider_error = "TwitterAPI.io informó un error"
+                        continue
                     rows = payload["tweets"]
                     if not isinstance(rows, list) or not isinstance(payload["has_next_page"], bool):
                         raise TypeError("Respuesta inválida")

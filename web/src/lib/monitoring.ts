@@ -4,6 +4,7 @@ import type { Topic, TraceSpan, TraceSummary, TweetAssignment } from "@/lib/type
 export type Classifier = "local" | "structured" | "decisions";
 export type TweetSource = "dataset" | "twitterapi";
 export type LiveSearchClause = { mode: "all" | "phrase"; terms: string[] };
+export type ExecutionStep = "preparing_search" | "downloading" | "classifying" | "grouping" | "reviewing" | "splitting" | "reclassifying";
 
 interface LiveQuery {
   query: string;
@@ -78,6 +79,8 @@ export interface ConversationTurn {
   request: FollowupRequest;
   reply: string;
   before_decision: boolean;
+  after_analysis_id?: string | null;
+  proposed_search_id?: string | null;
 }
 
 export interface PilotProposal {
@@ -159,6 +162,7 @@ export interface MonitoringSession {
   use_llm: boolean;
   source?: TweetSource;
   status: "draft" | "planning" | "awaiting_approval" | "running" | "completed" | "rejected" | "failed";
+  execution_step?: ExecutionStep | null;
   messages: { content: string; keywords: string[] | null }[];
   proposal: PilotProposal | null;
   decisions: RecordedDecision[];
@@ -168,7 +172,7 @@ export interface MonitoringSession {
     reason: string; next_scope: PilotScope | null; split_topic_path?: string | null;
     trace?: Omit<TraceSummary, "errors"> | null; trace_spans?: TraceSpan[];
   } | null;
-  previous_pilots?: { proposal: PilotProposal; result: PilotResult }[];
+  previous_pilots?: { proposal: PilotProposal; result: PilotResult; review?: MonitoringSession["review"] }[];
   turns?: ConversationTurn[];
   superseded_plans?: PilotProposal[];
   pending_analysis?: AnalysisProposal | null;
@@ -217,10 +221,6 @@ export function sendFollowup(id: string, request: FollowupRequest) {
     method: "POST",
     body: JSON.stringify(request),
   });
-}
-
-export function proposeNextSearch(id: string) {
-  return requestJson<MonitoringSession>(`${sessionPath(id)}/next-search`, { method: "POST" });
 }
 
 export function proposeAnalysis(id: string, request: AnalysisRequest) {

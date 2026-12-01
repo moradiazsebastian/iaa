@@ -2,7 +2,9 @@
 
 import json
 import logging
+from collections.abc import Callable
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from math import ceil
@@ -76,6 +78,18 @@ Status = Literal[
     "draft", "planning", "awaiting_approval", "running", "completed", "rejected", "failed"
 ]
 Source = Literal["dataset", "twitterapi"]
+ExecutionStep = Literal[
+    "preparing_search",
+    "downloading",
+    "classifying",
+    "grouping",
+    "reviewing",
+    "splitting",
+    "reclassifying",
+]
+_progress_callback: ContextVar[Callable[[ExecutionStep], None] | None] = ContextVar(
+    "monitoring_progress_callback", default=None
+)
 
 PLAN_PROMPT = (
     "Armá un plan de búsqueda de tweets sobre la situación del usuario. "
@@ -127,6 +141,9 @@ REVIEW_PROMPT = (
 )
 FOLLOWUP_PROMPT = (
     "Sos Foco Social. Respondé una pregunta o prepará una propuesta revisada. "
+    "Si el usuario pide preparar la búsqueda sugerida sin cambios y hay suggested_search en el contexto, "
+    "usá action next_search y dejá vacíos los campos de edición. Si pide ajustes concretos usá revise. "
+    "Preparar una búsqueda deja el plan pendiente, aunque el usuario diga que quiere seguir. "
     "Para cambios de período, términos, cantidad de mensajes, solicitudes de descarga, "
     "clasificador u objetivo de sentimiento, usá action revise y devolvé "
     "solo los campos que cambian. Las fechas deben tener zona horaria y salir en UTC. "
@@ -168,6 +185,12 @@ TEXT_DECISIONS = {
     "rechaza este plan": "reject",
     "rechaza el plan": "reject",
 }
+TEXT_NEXT_SEARCH = {
+    "prepara otra busqueda",
+    "preparar otra busqueda",
+    "prepara la busqueda sugerida",
+    "preparar la busqueda sugerida",
+}
 
 
 class SessionCreate(BaseModel):
@@ -191,7 +214,9 @@ class FollowupRequest(BaseModel):
 
 
 class FollowupIntent(BaseModel):
-    action: Literal["reply", "revise", "approve", "reject", "split_topic", "reclassify"]
+    action: Literal[
+        "reply", "revise", "approve", "reject", "split_topic", "reclassify", "next_search"
+    ]
     reply: str
     since: str | None
     until: str | None
@@ -219,6 +244,8 @@ class ConversationTurn(BaseModel):
     request: FollowupRequest
     reply: str
     before_decision: bool
+    after_analysis_id: str | None = None
+    proposed_search_id: str | None = None
 
 
 class PilotScope(BaseModel):
@@ -380,6 +407,7 @@ class SearchReviewIntent(BaseModel):
 class PreviousPilot(BaseModel):
     proposal: Proposal
     result: PilotResult
+    review: SearchReview | None = None
 
 
 class MonitoringSession(BaseModel):
@@ -388,6 +416,7 @@ class MonitoringSession(BaseModel):
     use_llm: bool
     source: Source = "dataset"
     status: Status = "draft"
+    execution_step: ExecutionStep | None = None
     messages: list[Situation] = Field(default_factory=list)
     proposal: Proposal | None = None
     decisions: list[RecordedDecision] = Field(default_factory=list)
@@ -485,6 +514,32 @@ class SessionStore:
         return revision + 1
 
 
+class _ExecutionProgress:
+    def __init__(self, store: SessionStore, state: MonitoringSession, revision: int):
+        self.store = store
+        self.state = state
+        self.revision = revision
+
+    def report(self, step: ExecutionStep) -> None:
+        if self.state.execution_step == step:
+            return
+        self.state.execution_step = step
+        self.revision = self.store.save(self.state, self.revision)
+
+    @contextmanager
+    def track(self):
+        token = _progress_callback.set(self.report)
+        try:
+            yield
+        finally:
+            _progress_callback.reset(token)
+
+
+def _report_step(step: ExecutionStep) -> None:
+    if callback := _progress_callback.get():
+        callback(step)
+
+
 class MonitoringService:
     def __init__(self, store: SessionStore, settings: Settings):
         self.store = store
@@ -528,6 +583,7 @@ class MonitoringService:
             raise SessionConflict("Configurá TWITTERAPI_IO_API_KEY para buscar en vivo.")
         state.messages.append(message)
         state.status = "planning"
+        state.execution_step = "preparing_search"
         revision = self.store.save(state, revision)
         try:
             scope, reason = self._plan(state, message)
@@ -542,11 +598,17 @@ class MonitoringService:
             state.error = (
                 "No se pudo armar el plan. Revisá la configuración de IA o indicá palabras clave."
             )
+        state.execution_step = None
         self.store.save(state, revision)
         return state
 
     def propose_next_search(self, session_id: str) -> MonitoringSession:
         state, revision = self.store.load(session_id)
+        self._prepare_next_search(state)
+        self.store.save(state, revision)
+        return state
+
+    def _prepare_next_search(self, state: MonitoringSession) -> None:
         if (
             state.status not in {"completed", "failed"}
             or state.proposal is None
@@ -557,11 +619,11 @@ class MonitoringService:
             raise SessionConflict("Esta sesión no tiene otra búsqueda sugerida.")
         proposal = self._proposal(state, state.review.next_scope, state.review.reason)
         self._check_search_budget(state, proposal)
-        state.previous_pilots.append(PreviousPilot(proposal=state.proposal, result=state.result))
+        state.previous_pilots.append(
+            PreviousPilot(proposal=state.proposal, result=state.result, review=state.review)
+        )
         state.proposal, state.result, state.review, state.error = proposal, None, None, None
         state.status = "awaiting_approval"
-        self.store.save(state, revision)
-        return state
 
     def decide(self, session_id: str, decision: Decision) -> MonitoringSession:
         state, revision = self.store.load(session_id)
@@ -646,6 +708,7 @@ class MonitoringService:
                     raise SessionConflict("El mensaje ya fue enviado con otro contenido.")
                 return state
         proposal = state.proposal
+        text = " ".join(normalize(request.content).strip(" .!¡").split())
         current_id = (
             state.pending_analysis.id
             if state.pending_analysis
@@ -654,7 +717,7 @@ class MonitoringService:
             else None
         )
         if (
-            not state.use_llm
+            (not state.use_llm and text not in TEXT_NEXT_SEARCH)
             or proposal is None
             or current_id != request.proposal_id
             or state.status not in {"awaiting_approval", "completed", "failed", "rejected"}
@@ -663,7 +726,21 @@ class MonitoringService:
                 "El plan cambió o está en ejecución. Revisá el hilo antes de enviar."
             )
         pending = state.status == "awaiting_approval"
-        text = " ".join(normalize(request.content).strip(" .!¡").split())
+        turn = ConversationTurn(
+            request=request,
+            reply="",
+            before_decision=pending,
+            after_analysis_id=next(
+                (
+                    execution.proposal.id
+                    for execution in reversed(state.analysis_executions)
+                    if execution.proposal.search_id == request.proposal_id
+                ),
+                None,
+            ),
+        )
+        if text in TEXT_NEXT_SEARCH:
+            return self._next_search_from_turn(state, revision, turn)
         action = TEXT_DECISIONS.get(text)
         intent = None
         if action is None:
@@ -694,29 +771,24 @@ class MonitoringService:
             ):
                 action = intent.action
         if action and pending:
-            state.turns.append(ConversationTurn(request=request, reply="", before_decision=True))
+            state.turns.append(turn)
             try:
                 return self._decide(
                     state, revision, Decision(proposal_id=request.proposal_id, action=action)
                 )
             except SessionConflict as exc:
-                state.turns[-1] = ConversationTurn(
-                    request=request, reply=str(exc), before_decision=True
-                )
+                turn.reply = str(exc)
                 self.store.save(state, revision)
                 return state
         if action:
-            state.turns.append(
-                ConversationTurn(
-                    request=request,
-                    reply="En este momento no hay un plan pendiente de aprobación.",
-                    before_decision=False,
-                )
-            )
+            turn.reply = "En este momento no hay un plan pendiente de aprobación."
+            state.turns.append(turn)
             self.store.save(state, revision)
             return state
 
         assert intent is not None
+        if intent.action == "next_search" and not intent.has_scope_changes():
+            return self._next_search_from_turn(state, revision, turn)
         reply = intent.reply.strip() or (
             "¿Querés que ejecute el plan vigente tal como está?"
             if intent.action == "approve" and pending and not intent.has_scope_changes()
@@ -742,29 +814,22 @@ class MonitoringService:
                 reply = state.pending_analysis.reason + " Confirmá los detalles de la acción."
             except (SessionConflict, ValueError) as exc:
                 reply = str(exc)
-            state.turns.append(
-                ConversationTurn(request=request, reply=reply, before_decision=pending)
-            )
+            turn.reply = reply
+            state.turns.append(turn)
             self.store.save(state, revision)
             return state
         if state.pending_analysis and intent.action == "revise":
-            state.turns.append(
-                ConversationTurn(
-                    request=request,
-                    reply="Rechazá primero la acción pendiente para preparar otro plan.",
-                    before_decision=True,
-                )
-            )
+            turn.reply = "Rechazá primero la acción pendiente para preparar otro plan."
+            state.turns.append(turn)
             self.store.save(state, revision)
             return state
         try:
             scope = _followup_scope(proposal, intent)
         except SessionConflict as exc:
             reply, scope = str(exc), None
+        turn.reply = reply
+        state.turns.append(turn)
         if scope is not None and scope != proposal.scope:
-            state.turns.append(
-                ConversationTurn(request=request, reply=reply, before_decision=pending)
-            )
             if pending:
                 return self._decide(
                     state,
@@ -774,16 +839,31 @@ class MonitoringService:
                 )
             next_plan = self._proposal(state, scope, "")
             self._check_search_budget(state, next_plan)
+            turn.proposed_search_id = next_plan.id
             if state.result is not None:
-                state.previous_pilots.append(PreviousPilot(proposal=proposal, result=state.result))
+                state.previous_pilots.append(
+                    PreviousPilot(proposal=proposal, result=state.result, review=state.review)
+                )
             else:
                 state.superseded_plans.append(proposal)
             state.proposal, state.result, state.review, state.error = next_plan, None, None, None
             state.status = "awaiting_approval"
-        else:
-            state.turns.append(
-                ConversationTurn(request=request, reply=reply, before_decision=pending)
+        self.store.save(state, revision)
+        return state
+
+    def _next_search_from_turn(
+        self, state: MonitoringSession, revision: int, turn: ConversationTurn
+    ) -> MonitoringSession:
+        try:
+            self._prepare_next_search(state)
+            assert state.proposal is not None
+            turn.proposed_search_id = state.proposal.id
+            turn.reply = (
+                "Preparé la búsqueda sugerida. Revisá el alcance del nuevo plan antes de aprobarlo."
             )
+        except (LLMConfigurationError, SessionConflict) as exc:
+            turn.reply = str(exc)
+        state.turns.append(turn)
         self.store.save(state, revision)
         return state
 
@@ -798,6 +878,9 @@ class MonitoringService:
             "time_zone": str(zone),
             "situation": state.messages[0].content if state.messages else "",
             "status": state.status,
+            "suggested_search": state.review.next_scope.model_dump(mode="json")
+            if state.review and state.review.next_scope and state.status in {"completed", "failed"}
+            else None,
             "pending_analysis": state.pending_analysis.model_dump(mode="json")
             if state.pending_analysis
             else None,
@@ -896,6 +979,7 @@ class MonitoringService:
         self._check_search_budget(state, proposal)
         state.decisions.append(record)
         state.status = "running"
+        state.execution_step = "preparing_search"
         # Reclamar la propuesta antes de ejecutar evita repetir la búsqueda ante reintentos HTTP.
         try:
             revision = self.store.save(state, revision)
@@ -905,23 +989,25 @@ class MonitoringService:
                 return latest
             raise
 
-        try:
-            state.result = self._execute(state, proposal)
-            state.status = (
-                "failed"
-                if state.result.stats.get("status") in {"source_error", "analysis_error"}
-                else "completed"
-            )
-            state.review = (
-                self._review_search(state, proposal, state.result)
-                if proposal.review_included
-                else _review_live_search(proposal, state.result)
-            )
-        except Exception:
-            log.exception("No se pudo ejecutar la búsqueda de %s", state.id)
-            state.status = "failed"
-            state.error = "No se pudo ejecutar la búsqueda. Revisá la fuente y la configuración."
-        self.store.save(state, revision)
+        progress = _ExecutionProgress(self.store, state, revision)
+        with progress.track():
+            try:
+                state.result = self._execute(state, proposal)
+                failed = state.result.stats.get("status") in {"source_error", "analysis_error"}
+                state.review = (
+                    self._review_search(state, proposal, state.result)
+                    if proposal.review_included and not failed
+                    else _review_live_search(proposal, state.result)
+                )
+                state.status = "failed" if failed else "completed"
+            except Exception:
+                log.exception("No se pudo ejecutar la búsqueda de %s", state.id)
+                state.status = "failed"
+                state.error = (
+                    "No se pudo ejecutar la búsqueda. Revisá la fuente y la configuración."
+                )
+        state.execution_step = None
+        self.store.save(state, progress.revision)
         return state
 
     def _review_search(
@@ -978,6 +1064,7 @@ class MonitoringService:
         sink = MemorySink()
         tracer = Tracer(proposal.id, sink, prices=settings.llm_prices, max_cost_usd=remaining)
         status = "succeeded"
+        _report_step("reviewing")
         try:
             with use_tracer(tracer), tracer.span("review_search", "run"):
                 intent = LLM(settings).structured(
@@ -1076,6 +1163,9 @@ class MonitoringService:
                 )
             state.decisions.append(record)
             state.status = "running"
+            state.execution_step = (
+                "splitting" if plan.scope.kind == "split_topic" else "reclassifying"
+            )
             try:
                 revision = self.store.save(state, revision)
             except SessionConflict:
@@ -1086,18 +1176,21 @@ class MonitoringService:
             limits = [
                 amount for amount in (plan.max_cost_usd, current.max_cost_usd) if amount is not None
             ]
-            execution, updated = self._execute_analysis(
-                state, search, result, plan, now, max_cost_usd=min(limits, default=None)
-            )
-            state.analysis_executions.append(execution)
-            if updated is not None:
-                state.result = updated
-                state.status = "completed"
-                state.review = self._review_search(state, search, updated)
-            elif state.review and state.review.split_topic_path:
-                state.review = state.review.model_copy(update={"split_topic_path": None})
+            progress = _ExecutionProgress(self.store, state, revision)
+            with progress.track():
+                execution, updated = self._execute_analysis(
+                    state, search, result, plan, now, max_cost_usd=min(limits, default=None)
+                )
+                state.analysis_executions.append(execution)
+                if updated is not None:
+                    state.result = updated
+                    state.review = self._review_search(state, search, updated)
+                elif state.review and state.review.split_topic_path:
+                    state.review = state.review.model_copy(update={"split_topic_path": None})
+            revision = progress.revision
         state.pending_analysis = None
         state.status = "completed"
+        state.execution_step = None
         self.store.save(state, revision)
         return state
 
@@ -1344,6 +1437,13 @@ class MonitoringService:
             raw_source = (
                 live_source if live_source is not None else StaticSource(settings.data_path)
             )
+
+        def report_source_step(step: Literal["downloading", "classifying", "grouping"]) -> None:
+            if saved_result is not None and step != "grouping":
+                _report_step("reclassifying")
+            else:
+                _report_step(step)
+
         source = ReviewedSource(
             raw_source,
             llm,
@@ -1354,6 +1454,7 @@ class MonitoringService:
             provider=provider,
             key=decision_key(settings, provider) if scope.classification == "decisions" else None,
             review_all=saved_result is not None,
+            on_progress=report_source_step,
             previous_reviews={
                 review.id: review
                 for pilot in state.previous_pilots
@@ -1400,10 +1501,10 @@ class MonitoringService:
             )
         except NoTweetsFound:
             status = "no_relevant" if source.reviews else "no_matches"
-            if live_source and not source.reviews and live_source.coverage.partial:
-                status = (
-                    "source_error" if live_source.coverage.provider_error else "incomplete_search"
-                )
+            if live_source and live_source.coverage.provider_error:
+                status = "source_error"
+            elif live_source and live_source.coverage.partial and not source.reviews:
+                status = "incomplete_search"
             stats = {"n_tweets": 0, "status": status}
         except Exception:
             if live_source is None or not live_source.coverage.requests:

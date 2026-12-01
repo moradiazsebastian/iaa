@@ -1,6 +1,6 @@
 # Plan de trabajo
 
-Hacia dónde va Foco Social y en qué estado está cada parte. Actualizado al 29/11/2026.
+Hacia dónde va Foco Social y en qué estado está cada parte. Actualizado al 30/11/2026.
 
 ## Vista general
 
@@ -21,16 +21,17 @@ Fase 2  Calidad del agente│            ▼
 |---|---|---|---|
 | 0. Ordenar el repositorio | — | S | ✅ hecha (falta borrar ramas viejas) |
 | 1. Observabilidad | A | M | ✅ hecha |
-| 2. Calidad del agente | A | M | ⏳ próxima |
+| 2. Calidad del agente | A | M | parcial, falta validación comparativa |
 | 3. Base de datos y usuarios | B | L | ✅ hecha |
 | 4. Worker para BERTopic y corridas largas | B | M | pendiente |
-| 5. Interacción con el LLM | B | L | pendiente |
+| 5. Interacción con el LLM | B | L | ciclo de monitoreo integrado, quedan otras acciones |
 | 6. Operación | — | S, continua | pendiente |
 
 - **Las dos líneas avanzan en paralelo.** La A es código del agente y la puede llevar quien
   trabaja en la CLI. La B es la parte web.
 - **Dependencias:** la fase 3 usa el tracer de la fase 1 para guardar las trazas. La 4 usa
-  la base para correr análisis en segundo plano. La 5 necesita las dos anteriores.
+  la base para correr análisis en segundo plano. El chat de monitoreo funciona con la persistencia
+  de la fase 3. Las corridas largas siguen pendientes en la fase 4.
 - **Tamaño:** S = pocos días, M = una o dos semanas, L = varias semanas, con dedicación
   parcial.
 - **Cómo se trabaja:** cada paso en su rama (`feature/...`), con PR a `main`. La rama
@@ -70,7 +71,7 @@ Opus 5.5 cuesta unos USD 0,28 por corrida, contra ~USD 0,01 de un modelo abierto
 | 2.1 ✅ | **Keywords basadas en los datos.** El LLM propone una primera lista, se hace una búsqueda de sondeo, y el LLM **elige y amplía** viendo cuántos mensajes trajo cada keyword y los términos frecuentes de esos mensajes. Span `probe` y evento `keywords_refined`. En el dataset de ejemplo, la cobertura pasó de ~10 % a 72–85 % con `gpt-oss-120b` y de 40 % a 65 % con `qwen2.5:7b` (ver [bitacora.md](bitacora.md)). |
 | 2.2 | **Prompt de keywords:** palabras o frases cortas, sin años ni hashtags inventados, que cubran los subtemas. |
 | 2.3 | **Medir lo que se pierde.** `foco eval` informa la **cobertura**: qué parte de los mensajes etiquetados se recuperó, con las métricas de relevancia del PR #5. Así un tema perdido baja el puntaje. |
-| 2.4 | **Modelo por tarea:** `LLM_MODEL_PLAN`, `LLM_MODEL_LABEL` y `LLM_MODEL_ASSIGN`, cada uno con su proveedor, URL y API key. Permite combinar, por ejemplo, Claude para keywords y nombres con `gpt-oss` para reasignar. |
+| 2.4 ✅ | **Proveedor y modelo por tarea:** `LLM_TASKS` permite configurar cada ruta. Ver [modelos por etapa](llm.md#modelos-por-etapa). |
 | 2.5 ◐ | *(parcial: proveedor `groq` con modo estricto, precios de `gpt-oss` y reintentos ante el 429; falta el modo estricto para otros proveedores)* **Salida estricta y proveedores abiertos.** Mandar `strict: true` en el esquema JSON cuando el proveedor lo soporte, para que el modelo no pueda devolver un JSON inválido. Agregar los precios de `gpt-oss` a la tabla de costos. Reintentar con espera ante el error `429` (límite de pedidos), que es común en planes gratuitos. |
 | 2.6 | **Prueba con `gpt-oss`:** `gpt-oss-120b` en Groq (plan gratuito) y `gpt-oss-20b` local con Ollama. **Antes de mandar tweets reales a Groq, revisar su contrato de servicio sobre uso de datos.** |
 | 2.7 | **`foco compare` por modelo** sobre los datos de Boca: Claude Opus 5.5, `gpt-oss-120b` (Groq), `gpt-oss-20b` (Ollama), `qwen2.5:7b` y un híbrido. Mide cobertura, ARI, tiempo y costo real tomado de la traza. |
@@ -139,12 +140,21 @@ web, aunque tarde más de 5 minutos, y se ve paso a paso.
 
 ## Fase 5: interacción con el LLM · Línea B
 
+El chat de monitoreo ya permite conversar sobre los resultados, cambiar consultas antes de aprobar,
+iterar con autorrevisión y aprobar por separado una nueva descarga, una división dinámica o una
+reclasificación sobre los mensajes guardados. El resultado conserva versiones y el resumen del
+encabezado acumula la contribución y el costo de cada ronda. Las búsquedas sugeridas se pueden
+pedir por texto. Ver [guía del chat](web.md#sesiones-de-monitoreo).
+
 | Paso | Qué |
 |---|---|
-| 5.1 | **Chat sobre una corrida.** Un panel en el detalle de la corrida, con `POST /api/runs/{id}/chat`. El contexto son los tópicos, mensajes de ejemplo y métricas. La conversación se guarda en una tabla `messages`. Cada turno es un span con su costo y cuenta para el presupuesto. |
-| 5.2 | **Acciones desde el chat:** renombrar o unir tópicos, volver a dividir un tópico, sugerir keywords para otra corrida. Cada acción crea una versión nueva de la corrida, sin pisar la original. |
-| 5.3 | **El analista interviene durante la corrida**, con `interrupt()` de LangGraph y un checkpointer en Postgres. Primero, para aprobar las keywords: el analista ve las del paso 2.1, las edita y confirma. |
+| 5.1 | **Chat sobre análisis rápido (legacy).** Conversar desde el detalle de una corrida de `/api/runs` sigue pendiente. Las sesiones de monitoreo guardan los turnos en su propio estado. |
+| 5.2 ◐ | **Acciones desde el chat.** Ya permite proponer consultas y dividir tópicos. Queda renombrar o unir tópicos con historial de versiones. |
+| 5.3 ◐ | **Intervención del analista.** Ya existen aprobaciones durables por propuesta. Queda evaluar interrupciones dentro de corridas en segundo plano cuando se implemente el worker. |
 | 5.4 | **Valoración por tópico** (👍/👎 y comentario), guardada en una tabla `feedback`. Es el KPI de precisión del PR/FAQ. |
+| 5.5 | **Respaldo en tiempo de ejecución.** Si Decisions falla, el lote usa reglas locales. Queda evaluar el modelo estructurado como alternativa intermedia cuando alcance el presupuesto. |
+| 5.6 | **Contexto para la primera consulta.** Para casos recientes o ambiguos, medir el aporte de una exploración de una página en X. Incorporar capacidades web nativas del proveedor de orquestación cuando permitan acotar llamadas y costo. Guardar la traza, evitar duplicaciones y conservar la aprobación para la descarga del plan. |
+| 5.7 | **Streaming del texto del agente.** Agregar un flujo SSE para respuestas conversacionales y luego extenderlo a la explicación de propuestas. Validar y guardar cada propuesta antes de exponer sus controles. Verificar reconexión, deduplicación y streaming real a través de Vercel. |
 
 **Terminado cuando:** un analista ajusta las keywords antes de buscar, conversa sobre el
 resultado, une dos tópicos desde el chat y deja su valoración, y todo queda en la traza y en
@@ -152,7 +162,7 @@ el historial.
 
 ## Fase 6: operación (continua)
 
-- Presupuesto y límite de corridas por usuario, con el costo que registra la traza.
+- Ya hay presupuesto acumulado por sesión de monitoreo. Quedan las cuotas de gasto y el límite de corridas por usuario.
 - Retención: borrar trazas y prompts de más de N días, porque contienen tweets.
 - Datasets propios en un Storage privado (subir CSV de tweets reales).
 - Revisar el tamaño de la función en Vercel con cada dependencia nueva (límite: 500 MB).
