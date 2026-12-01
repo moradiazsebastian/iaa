@@ -163,7 +163,8 @@ export interface MonitoringSession {
   source?: TweetSource;
   status: "draft" | "planning" | "awaiting_approval" | "running" | "completed" | "rejected" | "failed";
   execution_step?: ExecutionStep | null;
-  messages: { content: string; keywords: string[] | null }[];
+  messages: { id?: string | null; content: string; keywords: string[] | null }[];
+  opening_turns?: { request: { id: string; content: string }; reply: string | null }[];
   initial_narration?: string | null;
   initial_plan_explanation?: string | null;
   initial_plan_id?: string | null;
@@ -227,10 +228,10 @@ async function streamOperation(
   }
 }
 
-export function sendSituation(id: string, content: string, keywords: string[] | null, onText: (text: string) => void) {
+export function sendSituation(id: string, requestId: string, content: string, onText: (text: string) => void) {
   return streamOperation(id, "messages", {
-    content, keywords, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  }, onText, (session) => session.messages[0]?.content === content);
+    id: requestId, content, keywords: null, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  }, onText, (session) => Boolean(session.opening_turns?.some((turn) => turn.request.id === requestId)));
 }
 
 export function resolveProposal(id: string, decision: Decision, onText: (text: string) => void) {

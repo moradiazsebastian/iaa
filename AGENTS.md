@@ -29,6 +29,7 @@ Antes de cerrar cualquier cambio, revisá y mantené actualizados `README.md`, e
 - El resumen se abre desde el encabezado del chat. La reclasificación se ofrece en el resultado vigente. Una búsqueda sugerida se puede preparar con texto y conserva su propia aprobación antes de descargar.
 - La primera propuesta puede usar una exploración de una página en X para obtener contexto de un evento reciente identificable. Se registra por separado y cuenta contra el presupuesto de la sesión.
 - La explicación del primer plan se construye a partir de la propuesta validada y se guarda antes del widget. Los nombres de tópicos nuevos se generan en español, también para corpus en otros idiomas.
+- El chat guarda los turnos previos al plan por UUID y el objetivo acordado en `monitoring_brief`. Los clientes sin UUID conservan el inicio directo del plan.
 - Análisis rápido (legacy) y la CLI siguen disponibles. Vercel sirve la web y la API, y Supabase guarda sesiones, corridas y trazas. La revisión del esquema verificada en producción es `0007`, con RLS en `analysis_workers`.
 - El worker usa la revisión `0007` para publicar sus métodos. La cola de Análisis rápido se activa con `ANALYSIS_WORKER_ENABLED`. Ver [operación del worker](docs/worker.md).
 

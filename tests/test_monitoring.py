@@ -161,6 +161,81 @@ def test_initial_plan_explanation_uses_saved_scope_without_narration(client, mon
     assert saved["result"] is None
 
 
+def test_opening_conversation_persists_replies_and_proposes_only_when_ready(client, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake")
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake")
+    calls = []
+    outcomes = iter(
+        [
+            {
+                "action": "reply",
+                "reply": "Puedo analizar conversaciones en X.",
+                "plan": None,
+                "brief": None,
+            },
+            {"action": "clarify", "reply": "¿Qué anuncio?", "plan": None, "brief": None},
+            {
+                "action": "propose",
+                "reply": None,
+                "brief": "Analizar el anuncio de trenes.",
+                "plan": {
+                    "theme": "Anuncio de trenes",
+                    "keywords": ["trenes"],
+                    "reason": "Revisar reacciones.",
+                    "since": None,
+                    "until": None,
+                    "search_kind": "event",
+                    "window_hours": 4,
+                    "period_reason": "Últimas cuatro horas.",
+                },
+            },
+        ]
+    )
+
+    class Planner:
+        def __init__(self, settings):
+            pass
+
+        def structured(self, schema, system, user, *, task):
+            assert schema is monitoring.OpeningIntent
+            calls.append(json.loads(user))
+            return schema.model_validate(next(outcomes))
+
+    def no_download(*args, **kwargs):
+        pytest.fail("Este intercambio no debe descargar mensajes.")
+
+    monkeypatch.setattr(monitoring, "LLM", Planner)
+    monkeypatch.setattr(monitoring, "explore_x", no_download)
+    monkeypatch.setattr(monitoring, "exploration_clause", lambda content: None)
+    created = client.post("/api/sessions", json={"source": "twitterapi"}).json()
+    path = f"/api/sessions/{created['id']}"
+
+    opening = {"id": str(uuid4()), "content": "Hola, ¿qué hacés?"}
+    first = client.post(f"{path}/messages", json=opening).json()
+    assert first["status"] == "draft" and first["proposal"] is None
+    assert first["opening_turns"][0]["reply"] == "Puedo analizar conversaciones en X."
+    assert client.get(path).json()["opening_turns"] == first["opening_turns"]
+    assert client.post(f"{path}/messages", json=opening).json() == first
+    conflict = client.post(f"{path}/messages", json={**opening, "content": "Otro tema"})
+    assert conflict.status_code == 409
+
+    second = client.post(
+        f"{path}/messages", json={"id": str(uuid4()), "content": "El anuncio"}
+    ).json()
+    assert second["status"] == "draft" and second["opening_turns"][-1]["reply"] == "¿Qué anuncio?"
+    final = client.post(
+        f"{path}/messages", json={"id": str(uuid4()), "content": "El de trenes"}
+    ).json()
+    assert len(calls) == 3
+    assert calls[-1]["prior_turns"][-1] == {"user": "El anuncio", "assistant": "¿Qué anuncio?"}
+    assert final["status"] == "awaiting_approval"
+    assert final["decisions"] == [] and final["result"] is None
+    assert final["monitoring_brief"] == "Analizar el anuncio de trenes."
+    assert final["opening_turns"][-1]["request"]["content"] == "El de trenes"
+    assert final["proposal"]["scope"]["keywords"] == ["trenes"]
+
+
 @pytest.mark.parametrize("budget", [None, 0.02])
 def test_the_plan_counts_optional_streamed_review_before_approval(client, monkeypatch, budget):
     monkeypatch.setenv("LLM_PROVIDER", "openai")
