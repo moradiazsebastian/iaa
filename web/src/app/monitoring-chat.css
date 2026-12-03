@@ -30,6 +30,32 @@
 .chat-foco-turn { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; align-items: start; }
 .chat-foco-turn .brand-mark { margin-top: 2px; }
 .chat-turn-content { min-width: 0; }
+.chat-markdown { min-width: 0; line-height: 1.6; overflow-wrap: anywhere; }
+.chat-markdown > :first-child { margin-top: 0; }
+.chat-markdown > :last-child { margin-bottom: 0; }
+.chat-markdown p { margin: 0 0 0.8em; white-space: pre-wrap; }
+.chat-markdown :is(h1, h2, h3, h4, h5, h6) { margin: 1.2em 0 0.5em; font-size: 1.05em; font-weight: 650; line-height: 1.35; }
+.chat-markdown :is(h1, h2) { font-size: 1.2em; }
+.chat-markdown strong { font-weight: 650; }
+.chat-markdown :is(ul, ol) { margin: 0.6em 0 1em; padding-left: 1.5em; }
+.chat-markdown ul { list-style: disc; }
+.chat-markdown ol { list-style: decimal; }
+.chat-markdown li { margin-block: 0.25em; }
+.chat-markdown li > :is(ul, ol) { margin-block: 0.3em; }
+.chat-markdown li > p { margin-bottom: 0.35em; }
+.chat-markdown blockquote { margin: 0.8em 0; padding: 0.15em 0 0.15em 1em; border-left: 3px solid #a8b5a1; color: var(--muted); }
+.chat-markdown a { color: #405d25; text-decoration: underline; text-underline-offset: 3px; }
+.chat-markdown a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.chat-markdown code { padding: 0.12em 0.3em; border-radius: 4px; background: #eef1e9; font-family: var(--font-mono); font-size: 0.88em; }
+.chat-markdown pre { max-width: 100%; margin-block: 0.8em; padding: 12px; overflow-x: auto; border-radius: 8px; background: #eef1e9; white-space: pre; }
+.chat-markdown pre code { padding: 0; background: transparent; }
+.chat-markdown-table { max-width: 100%; margin-block: 1em; overflow-x: auto; }
+.chat-markdown table { width: 100%; border-collapse: collapse; font-size: 0.9em; }
+.chat-markdown :is(th, td) { padding: 8px 10px; border: 1px solid #dce2d5; text-align: start; }
+.chat-markdown th { background: #eef1e9; font-weight: 650; }
+.chat-markdown hr { margin-block: 1em; border: 0; border-top: 1px solid #dce2d5; }
+.chat-markdown .contains-task-list { list-style: none; padding-left: 0; }
+.chat-markdown input[type="checkbox"] { margin-right: 0.5em; }
 .chat-decision { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-inline-start: 40px; color: var(--muted); font-size: 13px; }
 .chat-decision svg { width: 15px; height: 15px; }
 .chat-decision span { color: var(--ink); font-weight: 600; }
@@ -107,3 +133,5 @@
 @media (prefers-reduced-motion: reduce) {
   .monitor-status-spinner { animation: none; }
 }
+
+.chat-followup.chat-markdown { white-space: normal; }

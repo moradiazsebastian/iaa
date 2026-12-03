@@ -91,6 +91,9 @@ export interface PilotProposal {
   models: Record<string, string>;
   max_cost_usd: number | null;
   max_llm_calls: number;
+  max_tweet_limit?: number | null;
+  max_classified?: number;
+  classification_batch_size?: number;
   classification_options?: Classifier[];
   live_search?: LiveSearchPlan | null;
   topic_backend?: "kmeans" | "bertopic" | "bertopic_worker" | null;

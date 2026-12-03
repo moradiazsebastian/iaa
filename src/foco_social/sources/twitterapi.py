@@ -10,17 +10,18 @@ from time import monotonic, sleep
 from typing import Annotated, Literal
 
 import httpx
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, computed_field
 
 from foco_social.config import DEFAULT_TWITTERAPI_REQUEST_INTERVAL_S
 from foco_social.schemas import Tweet
 
 ENDPOINT = "https://api.twitterapi.io/twitter/tweet/advanced_search"
-MAX_LIVE_TWEETS = 80
+DEFAULT_LIVE_TWEETS = 80
+MAX_LIVE_TWEETS = 2000
 MAX_REQUESTS = 5
-MAX_PLAN_REQUESTS = 10
+MAX_PLAN_REQUESTS = 100
 MAX_PAGE_ROWS = 20
-DOWNLOAD_TIME_BUDGET = 30
+DOWNLOAD_TIME_BUDGET = 60
 PRICE_PER_ROW = 0.00015
 RECENT_WINDOW = timedelta(days=7)
 TRANSIENT_STATUS = {500, 502, 503, 504}
@@ -43,10 +44,14 @@ class LiveQuery(BaseModel):
 class LiveSearchPlan(BaseModel):
     queries: list[LiveQuery] = Field(min_length=1, max_length=MAX_PLAN_REQUESTS)
     max_requests: int = Field(MAX_REQUESTS, ge=1, le=MAX_PLAN_REQUESTS)
-    max_request_limit: int = MAX_PLAN_REQUESTS
     max_cost_usd: float = round(MAX_REQUESTS * MAX_PAGE_ROWS * PRICE_PER_ROW, 6)
     sampled_windows: bool = False
     max_duration_seconds: int = DOWNLOAD_TIME_BUDGET
+
+    @computed_field
+    @property
+    def max_request_limit(self) -> int:
+        return MAX_PLAN_REQUESTS
 
 
 class QueryCoverage(BaseModel):

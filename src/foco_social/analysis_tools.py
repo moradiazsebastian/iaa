@@ -15,7 +15,13 @@ from foco_social.observability import BudgetExceeded, get_tracer
 from foco_social.schemas import Assignments, Topic, TopicLabels, Tweet
 from foco_social.sources import TweetSource
 from foco_social.sources.static import normalize
-from foco_social.topic_models import TopicFit, fit_presplit, fit_topics
+from foco_social.topic_models import (
+    TopicFit,
+    fit_presplit,
+    fit_subtopics,
+    fit_topics,
+    subtopic_method,
+)
 
 log = logging.getLogger(__name__)
 MIN_TWEETS_TO_GROUP = 12
@@ -124,13 +130,23 @@ class TopicClusterer:
         texts = [t.text for t in tweets]
         presplit = presplit or {}
         use_presplit = level > 1 and all(i in presplit for i in ids)
-        method = "presplit" if use_presplit else self.settings.topic_model
+        method = (
+            "presplit"
+            if use_presplit
+            else subtopic_method(self.settings)
+            if level > 1
+            else self.settings.topic_model
+        )
         fit = prepared_fit
         if fit is None:
             with tracer.span(f"fit.{method}", "clustering", method=method) as span:
                 span.set_input(n_texts=len(texts), k=n_topics if n_topics is not None else "auto")
                 if use_presplit:
                     fit = fit_presplit(texts, [presplit[i] for i in ids], n_topics, self.settings)
+                elif level > 1:
+                    fit = fit_subtopics(
+                        texts, n_topics, self.settings, min_cluster_size=min_subtopic_messages
+                    )
                 elif min_subtopic_messages is not None:
                     fit = fit_topics(
                         texts, n_topics, self.settings, min_cluster_size=min_subtopic_messages

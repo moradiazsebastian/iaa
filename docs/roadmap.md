@@ -2,6 +2,12 @@
 
 Hacia dónde va Foco Social y en qué estado está cada parte. Actualizado al 30/11/2026.
 
+Actualización del 03/12/2026: ampliados los topes editables del chat (2000 mensajes en X,
+5000 en dataset y 100 solicitudes), clasificación de hasta 2000 mensajes y grafo de
+2000 pasos. El asistente renderiza Markdown y las subdivisiones prefieren BERTopic con
+parámetros adaptados al corpus y respaldo trazado, conservando las acciones y el worker.
+Los prompts y las propuestas iniciales de respaldo se mantienen.
+
 ## Vista general
 
 ```

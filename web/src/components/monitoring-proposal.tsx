@@ -2,9 +2,10 @@
 
 import { useState, type FormEvent } from "react";
 import { Check, Pencil } from "lucide-react";
+import { ChatMarkdown } from "@/components/chat-markdown";
 import { formatNumber, formatUsd } from "@/lib/format";
 import type { Classifier, Decision, LiveSearchClause, PilotProposal } from "@/lib/monitoring";
-import { editedDateTime, effectiveSearchLabels, localDateTime, splitKeywords, validKeywords } from "@/lib/monitoring-input";
+import { editedDateTime, effectiveSearchLabels, localDateTime, monitoringLimits, splitKeywords, validKeywords } from "@/lib/monitoring-input";
 
 function dateLabel(value: string) {
   return new Intl.DateTimeFormat("es-AR", { dateStyle: "medium", timeStyle: "short" })
@@ -31,7 +32,8 @@ export function MonitoringProposal({ proposal, pending, busy, narrated, onDecisi
   const { scope } = proposal;
   const live = scope.source === "twitterapi";
   const searchLabels = effectiveSearchLabels(scope);
-  const maxTweets = scope.source === "twitterapi" ? 80 : 300;
+  const limits = monitoringLimits(proposal);
+  const maxTweets = limits.messages;
   const [classifier, setClassifier] = useState<Classifier>(scope.classification ?? "local");
   const models = [...new Set(Object.values(proposal.models))];
 
@@ -60,8 +62,8 @@ export function MonitoringProposal({ proposal, pending, busy, narrated, onDecisi
       setError(`El límite debe estar entre 12 y ${maxTweets} mensajes.`);
       return;
     }
-    if (proposal.live_search && (requests === null || !Number.isInteger(requests) || requests < 1 || requests > (proposal.live_search.max_request_limit ?? 10))) {
-      setError(`Ingresá entre 1 y ${proposal.live_search.max_request_limit ?? 10} solicitudes de descarga.`);
+    if (proposal.live_search && (requests === null || !Number.isInteger(requests) || requests < 1 || requests > limits.requests)) {
+      setError(`Ingresá entre 1 y ${limits.requests} solicitudes de descarga.`);
       return;
     }
     if (live && (liveClauses.length > 20 || liveClauses.some(({ terms }) => terms.length > 5 || !validKeywords(terms)))) {
@@ -108,7 +110,7 @@ export function MonitoringProposal({ proposal, pending, busy, narrated, onDecisi
               <select id="pilot-classifier" value={classifier} onChange={(event) => setClassifier(event.target.value as Classifier)}>
                 {proposal.classification_options?.map((mode) => <option key={mode} value={mode}>{classifierLabels[mode]}</option>)}
               </select>
-              {classifier !== "local" && <p className="monitor-thread-note">El modelo revisa hasta 80 mensajes en lotes de 20.</p>}
+              {classifier !== "local" && <p className="monitor-thread-note">El modelo revisa hasta {formatNumber(limits.classified)} mensajes en lotes de {limits.batchSize}.</p>}
             </div>
           )}
           {classifier !== "local" && (
@@ -145,7 +147,7 @@ export function MonitoringProposal({ proposal, pending, busy, narrated, onDecisi
             <div className="field-block">
               <label htmlFor="pilot-download-limit">Máximo de solicitudes de descarga</label>
               <input id="pilot-download-limit" name="download-limit" type="number" required min={1}
-                max={proposal.live_search.max_request_limit ?? 10} defaultValue={proposal.live_search.max_requests} />
+                max={limits.requests} defaultValue={proposal.live_search.max_requests} />
             </div>
           )}
           <div className="monitor-dates">
@@ -166,7 +168,7 @@ export function MonitoringProposal({ proposal, pending, busy, narrated, onDecisi
         </form>
       ) : (
         <>
-          {!narrated && proposal.reason && <p className="monitor-reason">{proposal.reason}</p>}
+          {!narrated && proposal.reason && <ChatMarkdown className="monitor-reason">{proposal.reason}</ChatMarkdown>}
           <ul className="monitor-keywords" aria-label={live ? "Alternativas de búsqueda en X" : "Palabras clave"}>
             {searchLabels.map((label, index) => <li key={`${label}-${index}`}>{label}</li>)}
           </ul>

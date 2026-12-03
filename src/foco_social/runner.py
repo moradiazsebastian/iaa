@@ -21,7 +21,7 @@ from foco_social.topic_models import TopicFit
 
 log = logging.getLogger(__name__)
 
-RECURSION_LIMIT = 500  # pasos máximos del grafo; cada split_topic cuenta uno
+RECURSION_LIMIT = 2000  # pasos máximos del grafo; cada split_topic cuenta uno
 
 
 @dataclass

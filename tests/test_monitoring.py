@@ -747,7 +747,7 @@ def test_conversation_updates_download_budget_and_accepts_revised_plan(client, m
         def structured(self, schema, system, user, *, task):
             message = json.loads(user)
             assert task == "orchestrate"
-            assert message["context"]["editable_limits"]["max_download_requests"] == 10
+            assert message["context"]["editable_limits"]["max_download_requests"] == 100
             calls.append(message["message"])
             return schema(
                 action="revise",
@@ -756,7 +756,7 @@ def test_conversation_updates_download_budget_and_accepts_revised_plan(client, m
                 until=None,
                 keywords=None,
                 live_clauses=None,
-                max_download_requests=11 if "11" in message["message"] else 8,
+                max_download_requests=101 if "101" in message["message"] else 8,
             )
 
     def execute(_, state, proposal):
@@ -778,16 +778,16 @@ def test_conversation_updates_download_budget_and_accepts_revised_plan(client, m
             },
         )
 
-    out_of_range = turn("Permitir hasta 11 solicitudes de descarga", old_id).json()
+    out_of_range = turn("Permitir hasta 101 solicitudes de descarga", old_id).json()
     assert out_of_range["proposal"]["id"] == old_id
-    assert "1 y 10" in out_of_range["turns"][-1]["reply"]
+    assert "1 y 100" in out_of_range["turns"][-1]["reply"]
     revised = turn("Permitir hasta 8 solicitudes de descarga", old_id).json()
     assert revised["status"] == "awaiting_approval" and executed == []
     plan = revised["proposal"]
     assert plan["id"] != old_id
     assert plan["live_search"]["max_requests"] == 8
     assert plan["live_search"]["max_cost_usd"] == pytest.approx(0.024)
-    assert plan["live_search"]["max_duration_seconds"] == 48
+    assert plan["live_search"]["max_duration_seconds"] == 78
     assert turn("Aceptar el plan", old_id).status_code == 409
     assert turn("Aceptar el plan", plan["id"]).json()["status"] == "completed"
     assert len(calls) == 2 and executed == [8]
@@ -1599,7 +1599,7 @@ def test_new_plan_defaults_to_first_configured_classifier(
         scope = {**proposal["scope"], "classification": "local"}
         edited = decide(client, state, "edit", scope=scope).json()
         assert edited["proposal"]["scope"]["classification"] == "local"
-        assert edited["proposal"]["max_llm_calls"] == proposal["max_llm_calls"] - 4
+        assert edited["proposal"]["max_llm_calls"] == proposal["max_llm_calls"] - 5
 
 
 def test_decisions_is_in_the_approved_plan_and_keeps_excluded_messages_in_review(
@@ -1646,3 +1646,36 @@ def test_decisions_is_in_the_approved_plan_and_keeps_excluded_messages_in_review
     assert result["coverage"]["retrieved"] == 24
     assert result["coverage"]["included"] == len(result["assignments"]) == 22
     assert sum(review["relevance"] == "irrelevant" for review in result["tweet_reviews"]) == 2
+
+
+@pytest.mark.parametrize("source, maximum", [("dataset", 5000), ("twitterapi", 2000)])
+def test_expanded_plan_limits_require_approval_and_reject_excess(
+    client, monkeypatch, source, maximum
+):
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake-tweet-test")
+    session = client.post("/api/sessions", json={"use_llm": False, "source": source}).json()
+    state = client.post(
+        f"/api/sessions/{session['id']}/messages",
+        json={"content": "Debate presidencial", "keywords": ["debate"]},
+    ).json()
+    original_scope = state["proposal"]["scope"]
+    assert original_scope["max_tweets"] == (80 if source == "twitterapi" else 100)
+    scope = {**original_scope, "max_tweets": maximum}
+    if source == "twitterapi":
+        scope["max_download_requests"] = 100
+    edited = decide(client, state, "edit", scope=scope)
+    assert edited.status_code == 200
+    body = edited.json()
+    assert body["status"] == "awaiting_approval"
+    assert body["result"] is None
+    assert body["proposal"]["scope"]["max_tweets"] == maximum
+    assert body["proposal"]["max_tweet_limit"] == maximum
+    assert body["proposal"]["max_classified"] == 2000
+    assert body["proposal"]["classification_batch_size"] == 20
+    if source == "twitterapi":
+        assert body["proposal"]["live_search"]["max_requests"] == 100
+        assert body["proposal"]["live_search"]["max_cost_usd"] == pytest.approx(0.3)
+        assert body["proposal"]["live_search"]["max_duration_seconds"] == 630
+    assert (
+        decide(client, body, "edit", scope={**scope, "max_tweets": maximum + 1}).status_code == 422
+    )

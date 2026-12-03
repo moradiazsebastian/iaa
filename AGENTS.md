@@ -24,6 +24,9 @@ Antes de cerrar cualquier cambio, revisá y mantené actualizados `README.md`, e
 
 ## Estado funcional
 
+- Los topes editables del chat son 2000 mensajes en X, 5000 en dataset y 100 solicitudes; las propuestas iniciales de respaldo se conservan. La clasificación revisa hasta 2000 candidatos en lotes de 20 y el grafo admite 2000 pasos. El editor usa los límites publicados por la API.
+- Los textos del asistente usan Markdown y GFM, sin ejecutar HTML embebido. Las subdivisiones prefieren BERTopic local cuando el método raíz es KMeans y no se configura `SUBTOPIC_MODEL`; el respaldo a KMeans queda trazado. Se conservan las acciones, versiones y ejecución en worker existentes.
+
 - El chat es la entrada principal. El mismo orquestador propone búsquedas, analiza y revisa resultados. Cada descarga, división o reclasificación adicional requiere aprobación de la propuesta vigente.
 - El chat usa TwitterAPI.io cuando hay una clave configurada y recurre al dataset local si falta. La división y la reclasificación pueden reutilizar el corpus guardado. El resultado expone versiones, ejecución, cobertura y costos acumulados por sesión.
 - Los ajustes de monitoreo de este checkout sincronizan etiquetas del plan, muestran la etapa en curso como último mensaje arriba de la caja de texto, mantienen cada sugerencia en su ronda y distinguen una falla del proveedor de una búsqueda vacía. Consultá Git y Vercel para determinar si esos ajustes están publicados.

@@ -66,7 +66,7 @@ También se puede probar desde `/docs`.
 | `POST /api/sessions/{id}/analysis-actions` | Prepara una división de tópico o reclasificación de mensajes guardados para aprobar por separado. |
 | `GET /api/history` | Lista paginada de sesiones propias y análisis rápidos. `mine=true` limita también los análisis rápidos a los propios cuando hay login. |
 
-La propuesta muestra términos, fechas, dataset, máximo de tweets (hasta 300),
+La propuesta muestra términos, fechas, dataset, máximo de tweets (hasta 5000 en dataset),
 modelos de análisis y cantidad máxima de llamadas lógicas al LLM. El presupuesto
 opcional `MAX_COST_USD` conserva la semántica estimada de las corridas actuales.
 El agrupamiento inicial usa KMeans con cantidad automática de tópicos. Una búsqueda completa sin
@@ -123,7 +123,7 @@ antes de empezar. El costo del LLM se conoce al responder, por lo que el límite
 entre llamadas. Si hay consumo sin precio, el subtotal visible es parcial y la sesión limitada
 pausa las acciones con costo cuando el saldo no se puede calcular.
 
-Los dos modos con IA revisan hasta 80 mensajes por piloto, 20 por lote. El plan permite
+Los dos modos con IA revisan hasta 2000 mensajes por piloto, 20 por lote. El plan permite
 especificar un aspecto para estimar sentimiento. Si la respuesta es inválida, se agota el
 presupuesto o falla una llamada a Decisions, se conservan las etiquetas locales de ese lote.
 El agrupamiento excluye mensajes marcados como irrelevantes y conserva los dudosos.
@@ -137,9 +137,10 @@ El chat usa X cuando hay una clave configurada. Para usarlo directamente desde l
 enviá `"source": "twitterapi"` al crear la sesión o con el primer mensaje.
 
 El plan muestra las consultas exactas de Advanced Search en modo `Latest`, las fechas,
-el máximo de 80 tweets únicos y el presupuesto estimado de la descarga. Las cinco solicitudes
+el máximo de tweets únicos y el presupuesto estimado de la descarga. El respaldo inicial
+conserva 80 tweets; el techo editable es de 2000. Las cinco solicitudes
 predeterminadas cuestan hasta unos USD 0,015 con páginas de 20 tweets y la tarifa publicada.
-Podés pedir otro límite por chat o en **Editar plan**. Se admiten de 1 a 10 solicitudes por
+Podés pedir otro límite por chat o en **Editar plan**. Se admiten de 1 a 100 solicitudes por
 piloto. El cambio genera un plan pendiente con el costo y el tiempo recalculados.
 El orquestador usa la hora actual en la zona del
 navegador para interpretar fechas relativas y justificar el período elegido. Para un
@@ -164,8 +165,30 @@ la misma ventana. Cada variante muestra sus tweets únicos y relevantes y cuánt
 respecto de los pilotos anteriores de esa sesión.
 
 El backend espacia las solicitudes por proceso y respeta `Retry-After` ante un 429.
-Cuenta los reintentos dentro del límite aprobado y usa un presupuesto de descarga inicial de 30 s,
+Cuenta los reintentos dentro del límite aprobado y usa un presupuesto de descarga inicial de 60 s,
 con seis segundos adicionales por cada solicitud por encima de cinco.
+Con 100 solicitudes, el techo de descarga llega a 630 s. El proyecto conserva
+`services.api.functions["api/index.py"].maxDuration=300` en `vercel.json`; una petición
+puede agotarlo antes del techo de descarga. Con Fluid Compute, Hobby permite hasta 300 s;
+Pro/Enterprise permiten hasta 800 s y hasta 1800 s por función en la beta de duración
+extendida con runtimes compatibles. Para Python, esos valores se fijan por entrypoint
+en `vercel.json` y requieren otro despliegue. El valor predeterminado del proyecto se
+configura en Settings → Functions → Advanced Settings → Function Max Duration.
+Ver [configuración oficial de duración](https://vercel.com/docs/functions/configuring-functions/duration).
+
+Los prompts y las propuestas iniciales de respaldo se conservan: 100 mensajes del
+dataset, 80 en X y cinco solicitudes si no se pide otro valor. `max_llm_calls` se
+calcula según el plan; no es una cuota fija independiente. El editor usa la metadata
+`max_tweet_limit`, `max_classified` y `classification_batch_size` publicada por la API.
+Los planes guardados conservan su alcance hasta editar y aprobar otra propuesta.
+
+El texto del asistente, incluidas respuestas en streaming, revisiones y explicaciones,
+se renderiza con Markdown/GFM: párrafos, listas, tablas, citas, enlaces y bloques de código.
+El HTML embebido no se ejecuta y las imágenes remotas se muestran como texto alternativo.
+Las subdivisiones conservan su flujo de propuesta y aprobación y reutilizan los mensajes
+guardados. Prefieren BERTopic local si el método raíz es KMeans y no hay una elección
+explícita en `SUBTOPIC_MODEL`; si falta el modelo o la dependencia, el respaldo a KMeans
+se registra en la ejecución. Ver [métodos de tópicos](topic_models.md).
 `TWITTERAPI_IO_MIN_REQUEST_INTERVAL_S` vale 5,1 s por defecto. Con créditos cargados
 se puede configurar en 0,1 s para permitir hasta 10 solicitudes por segundo por proceso.
 
