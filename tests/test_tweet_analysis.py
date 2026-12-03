@@ -89,7 +89,7 @@ def test_invalid_batch_preserves_messages_and_bounded_calls():
     tracer = Tracer("bad-batch", sink)
     with use_tracer(tracer):
         assert source.search(["debate"]) == tweets
-    assert calls == [20, 20, 20, 20]
+    assert calls == [20, 20, 20, 20, 20, 20]
     assert tracer.degraded
     assert all(review.relevance == "uncertain" for review in source.reviews)
 
@@ -117,6 +117,27 @@ def test_reuses_model_review_when_tweet_content_matches():
     }
     assert source.search(["debate"]) == [new]
     assert [review.relevance for review in source.reviews] == ["irrelevant", "relevant"]
+
+
+def test_classifies_large_corpus_in_small_batches_and_keeps_excess_messages():
+    batches = []
+
+    def structured(schema, system, evidence, **kwargs):
+        messages = json.loads(evidence)["tweets"]
+        batches.append(len(messages))
+        return BatchAssessment(
+            tweets=[
+                Assessment(index=int(index), relevance="relevant", sentiment="neutral")
+                for index in messages
+            ]
+        )
+
+    tweets = [make_tweet(str(i), "Debate") for i in range(2025)]
+    source = review_source(tweets, SimpleNamespace(structured=structured), "structured")
+    assert source.search(["debate"], limit=2025) == tweets
+    assert batches == [20] * 100
+    assert source.coverage.classified_by_model == 2000
+    assert source.coverage.relevance == {"relevant": 2000, "uncertain": 25, "irrelevant": 0}
 
 
 @pytest.mark.parametrize("provider", ["openai", "google_genai"])

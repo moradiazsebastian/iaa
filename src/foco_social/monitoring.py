@@ -66,6 +66,7 @@ from foco_social.schemas import Topic, TopicLabels, Tweet
 from foco_social.sources import StaticSource
 from foco_social.sources.static import normalize
 from foco_social.sources.twitterapi import (
+    DEFAULT_LIVE_TWEETS,
     MAX_LIVE_TWEETS,
     MAX_PAGE_ROWS,
     MAX_PLAN_REQUESTS,
@@ -90,7 +91,7 @@ from foco_social.tweet_analysis import (
 )
 
 log = logging.getLogger(__name__)
-MAX_PILOT_TWEETS = 300
+MAX_PILOT_TWEETS = 5000
 Keyword = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 Keywords = Annotated[list[Keyword], Field(min_length=1, max_length=20)]
 Status = Literal[
@@ -399,6 +400,9 @@ class Proposal(BaseModel):
     models: dict[str, str]
     max_cost_usd: float | None
     max_llm_calls: int
+    max_tweet_limit: int | None = None
+    max_classified: int = MAX_CLASSIFIED
+    classification_batch_size: int = BATCH_SIZE
     review_included: bool = False
     classification_options: list[Classifier] = Field(default_factory=lambda: ["local"])
     live_search: LiveSearchPlan | None = None
@@ -1869,7 +1873,7 @@ class MonitoringService:
         self, state: MonitoringSession, message: Situation, proposed: LivePilotIntent | None = None
     ) -> tuple[PilotScope, str]:
         source_fields = (
-            {"source": "twitterapi", "max_tweets": MAX_LIVE_TWEETS}
+            {"source": "twitterapi", "max_tweets": DEFAULT_LIVE_TWEETS}
             if message.source == "twitterapi"
             else {}
         )
@@ -1997,6 +2001,7 @@ class MonitoringService:
                 else 0
             ),
             classification_options=classification_options,
+            max_tweet_limit=MAX_LIVE_TWEETS if live_search else MAX_PILOT_TWEETS,
             review_included=state.use_llm,
             live_search=live_search,
             topic_backend=topic_backend,

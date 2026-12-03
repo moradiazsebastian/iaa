@@ -20,7 +20,7 @@ from foco_social.sources.static import normalize
 Classifier = Literal["local", "structured", "decisions"]
 Relevance = Literal["relevant", "irrelevant", "uncertain"]
 Sentiment = Literal["positive", "negative", "neutral", "uncertain"]
-MAX_CLASSIFIED = 80
+MAX_CLASSIFIED = 2000
 BATCH_SIZE = 20
 MENTIONS = re.compile(r"(?<![\w@])@([A-Za-z0-9_]{1,15})(?!\w)", re.ASCII)
 HASHTAGS = re.compile(r"(?<![\w#])#(\w+)")

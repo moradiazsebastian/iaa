@@ -7,6 +7,11 @@ dividir un tópico. También podés usar Análisis rápido (legacy) o la CLI.
 
 Construido con **LangGraph / LangChain**. El proveedor de LLM es configurable.
 
+El chat admite hasta 2000 mensajes por búsqueda en X, 5000 del dataset y 100 solicitudes
+de descarga. Clasifica por IA hasta 2000 mensajes en lotes de 20. Las propuestas iniciales
+de respaldo conservan sus tamaños habituales; las ampliaciones requieren aprobación.
+El texto del asistente admite Markdown con listas, tablas, enlaces y bloques de código.
+
 ## Inicio rápido
 
 Requiere Python 3.10+.

@@ -47,9 +47,10 @@ class Settings(BaseSettings):
 
     data_path: Path = Path("data/sample/tweets.csv")
     topic_model: Literal["kmeans", "lda", "bertopic"] = "kmeans"
+    subtopic_model: Literal["kmeans", "lda", "bertopic"] | None = None
     embeddings: Literal["tfidf", "sentence-transformers"] = "tfidf"  # solo para kmeans
     embedding_model: str = "paraphrase-multilingual-MiniLM-L12-v2"
-    max_llm_reassign: int = 120  # tope de mensajes dudosos que revisa el LLM por nivel
+    max_llm_reassign: int = 1000  # tope de mensajes dudosos que revisa el LLM por nivel
     # Keywords basadas en los datos: sondeo con las keywords iniciales y ajuste con el LLM
     keyword_grounding: bool = True
     seed: int = 42

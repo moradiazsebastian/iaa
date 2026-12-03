@@ -30,6 +30,8 @@ def embed(
     method: str = "tfidf",
     seed: int = 42,
     model_name: str = DEFAULT_SENTENCE_MODEL,
+    *,
+    local_files_only: bool = False,
 ) -> np.ndarray:
     """Devuelve una matriz (n_textos, dim) con filas de norma 1."""
     if method == "sentence-transformers":
@@ -38,7 +40,7 @@ def embed(
         if missing:
             # Modelos como multilingual-e5 recomiendan prefijo "passage: ", pero encode directo
             # funciona para todos los modelos de sentence-transformers.
-            vectors = _sentence_model(model_name).encode(
+            vectors = _sentence_model(model_name, local_files_only=local_files_only).encode(
                 missing, normalize_embeddings=True, show_progress_bar=False
             )
             for t, v in zip(missing, vectors):
@@ -66,14 +68,14 @@ _embedding_cache: dict[tuple[str, str], np.ndarray] = {}
 
 
 @lru_cache(maxsize=4)
-def _sentence_model(model_name: str = DEFAULT_SENTENCE_MODEL):
+def _sentence_model(model_name: str = DEFAULT_SENTENCE_MODEL, *, local_files_only: bool = False):
     try:
         from sentence_transformers import SentenceTransformer
     except ImportError as e:
         raise ImportError(
             'EMBEDDINGS=sentence-transformers requiere: pip install -e ".[embeddings]"'
         ) from e
-    return SentenceTransformer(model_name)
+    return SentenceTransformer(model_name, local_files_only=local_files_only)
 
 
 def cluster(

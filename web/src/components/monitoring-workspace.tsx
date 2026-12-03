@@ -11,6 +11,7 @@ import useSWR, { useSWRConfig } from "swr";
 import { ArrowDown, ArrowUp, CircleAlert, Clock3 } from "lucide-react";
 import { FocoMark } from "@/components/app-shell";
 import { AssignmentTable } from "@/components/assignment-table";
+import { ChatMarkdown } from "@/components/chat-markdown";
 import { MonitoringProposal } from "@/components/monitoring-proposal";
 import { TopicTree } from "@/components/topic-tree";
 import { TraceTimeline } from "@/components/trace-view";
@@ -113,7 +114,7 @@ function NewMonitoringSession() {
           <p>Contame qué tema querés analizar en X (Twitter) o preguntame cómo funciona. Vas a poder revisar el plan antes de buscar.</p>
         </header>
         {busy && submitted && <UserTurn>{submitted}</UserTurn>}
-        {busy && streamText && <FocoTurn><p className="chat-followup">{streamText}</p></FocoTurn>}
+        {busy && streamText && <FocoTurn><ChatMarkdown className="chat-followup">{streamText}</ChatMarkdown></FocoTurn>}
         {options?.history_available === false && <Alert message="El servidor necesita una base de datos para guardar la sesión." />}
         {options?.llm_available === false && <Alert message="Para preparar el plan, configurá un proveedor de IA en el servidor." />}
         {optionsError && <Alert message={monitoringError(optionsError)} />}
@@ -329,7 +330,7 @@ export function MonitoringWorkspace() {
             const turn = timeline.turns.get(message.id);
             if (!turn) return null;
             if (turn.kind === "message") return <MessagePrimitive.Root className="chat-message-row"><UserTurn>{turn.content}</UserTurn></MessagePrimitive.Root>;
-            if (turn.kind === "reply") return <MessagePrimitive.Root className="chat-message-row"><FocoTurn><p className="chat-followup">{turn.content}</p></FocoTurn></MessagePrimitive.Root>;
+            if (turn.kind === "reply") return <MessagePrimitive.Root className="chat-message-row"><FocoTurn><ChatMarkdown className="chat-followup">{turn.content}</ChatMarkdown></FocoTurn></MessagePrimitive.Root>;
             if (turn.kind === "decision") return <MessagePrimitive.Root className="chat-message-row"><DecisionTurn record={turn.record} /></MessagePrimitive.Root>;
             if (turn.kind === "result") return <MessagePrimitive.Root className="chat-message-row"><FocoTurn>
               <MonitoringResults result={turn.result}>
@@ -343,7 +344,7 @@ export function MonitoringWorkspace() {
               const { review } = turn;
               const splitPath = review.split_topic_path;
               return <MessagePrimitive.Root className="chat-message-row"><FocoTurn>
-                <p className="chat-followup">{review.narration || review.reason}</p>
+                <ChatMarkdown className="chat-followup">{review.narration || review.reason}</ChatMarkdown>
                 {review.trace && Boolean(review.trace_spans?.length) && (
                   <details className="monitor-review"><summary>Ver ejecución de la autorrevisión</summary>
                     <TraceTimeline summary={review.trace} spans={review.trace_spans ?? []} labels={executionLabels} />
@@ -373,17 +374,17 @@ export function MonitoringWorkspace() {
               return <MessagePrimitive.Root className="chat-message-row"><FocoTurn>
                 <section className="monitor-proposal" aria-label={title}>
                   <h3>{title}</h3>
-                  <p>{proposal.reason}</p>
+                  <ChatMarkdown>{proposal.reason}</ChatMarkdown>
                   <p className="monitor-thread-note">{formatNumber(proposal.messages)} mensajes guardados · {proposal.max_llm_calls} llamadas previstas a IA · descarga {formatUsd(0)}</p>
                   <p className="monitor-thread-note">{proposal.estimated_llm_cost_usd == null ? "Costo de IA sin estimación disponible" : `Costo estimado de IA ${formatUsd(proposal.estimated_llm_cost_usd)}`}{proposal.max_cost_usd != null ? ` · Límite de IA ${formatUsd(proposal.max_cost_usd)}` : ""}</p>
                   {proposal.scope.kind === "reclassify" && <p>{classifierLabels[proposal.scope.classification]}{proposal.scope.sentiment_target ? ` · ${proposal.scope.sentiment_target}` : ""}</p>}
                   {execution ? (
                     <>
-                      <p className="monitor-thread-note">{execution.reason}</p>
+                      <ChatMarkdown className="monitor-thread-note">{execution.reason}</ChatMarkdown>
                       {execution.explorer_topics?.map((topic) => (
                         <details key={topic.topic_id}>
                           <summary>{topic.name} · {formatNumber(topic.count)} mensajes</summary>
-                          {topic.description && <p>{topic.description}</p>}
+                          {topic.description && <ChatMarkdown>{topic.description}</ChatMarkdown>}
                           {topic.keywords.length > 0 && <p>{topic.keywords.join(", ")}</p>}
                           {topic.representative_docs.map((message, index) => <blockquote key={index}>{message}</blockquote>)}
                         </details>

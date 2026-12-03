@@ -8,6 +8,21 @@ export function validKeywords(keywords: string[]): boolean {
   return keywords.length >= 1 && keywords.length <= 20 && keywords.every((word) => word.length <= 100);
 }
 
+export function monitoringLimits(proposal: {
+  scope: { source?: string };
+  max_tweet_limit?: number | null;
+  max_classified?: number;
+  classification_batch_size?: number;
+  live_search?: { max_request_limit?: number } | null;
+}) {
+  return {
+    messages: proposal.max_tweet_limit ?? (proposal.scope.source === "twitterapi" ? 2000 : 5000),
+    requests: proposal.live_search?.max_request_limit ?? 100,
+    classified: proposal.max_classified ?? 2000,
+    batchSize: proposal.classification_batch_size ?? 20,
+  };
+}
+
 export function effectiveSearchLabels({ source, keywords, live_clauses }: Pick<PilotScope, "source" | "keywords" | "live_clauses">): string[] {
   if (source !== "twitterapi") return keywords;
   const alternatives = live_clauses?.length

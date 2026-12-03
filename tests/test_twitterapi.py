@@ -193,3 +193,52 @@ def test_rejects_out_of_window_rows_and_counts_empty_page_minimum(monkeypatch):
     assert source.search(["debate"]) == []
     assert source.coverage.partial and source.coverage.invalid == 1
     assert source.coverage.estimated_cost_usd == pytest.approx(0.0003)
+
+
+@pytest.mark.parametrize("messages, request_budget", [(240, 12), (2000, 100)])
+def test_large_approved_downloads_cross_previous_caps(monkeypatch, clock, messages, request_budget):
+    requests = mock_provider(
+        monkeypatch,
+        *[
+            page(
+                [tweet(i) for i in range(start, start + 20)],
+                str(start + 20) if start + 20 < messages else None,
+            )
+            for start in range(0, messages, 20)
+        ],
+    )
+    plan = twitterapi.compile_search(["debate"], START, END, max_requests=request_budget)
+    source = twitterapi.TwitterApiSource("test", plan)
+    assert len(source.search(["debate"], limit=messages)) == messages
+    assert len(requests) == request_budget
+    assert clock() > 30
+    assert source.coverage.reason == "complete" and not source.coverage.partial
+    assert source.coverage.estimated_cost_usd <= plan.max_cost_usd
+
+
+def test_expanded_download_still_enforces_message_and_request_caps(monkeypatch):
+    with pytest.raises(ValueError, match="1 y 100"):
+        twitterapi.compile_search(["debate"], START, END, max_requests=101)
+    requests = mock_provider(
+        monkeypatch,
+        *[
+            page([tweet(i) for i in range(start, start + 20)], str(start + 20))
+            for start in range(0, 2000, 20)
+        ],
+    )
+    source = twitterapi.TwitterApiSource(
+        "test", twitterapi.compile_search(["debate"], START, END, max_requests=100)
+    )
+    assert len(source.search(["debate"], limit=2100)) == 2000
+    assert len(requests) == 100
+    assert source.coverage.partial and source.coverage.reason == "tweet_limit"
+
+
+def test_saved_plan_exposes_current_editable_ceiling_without_expanding_approved_scope():
+    saved = twitterapi.compile_search(["debate"], START, END).model_dump(mode="json")
+    saved.update(max_request_limit=10, max_requests=5, max_duration_seconds=30)
+    restored = twitterapi.LiveSearchPlan.model_validate(saved).model_dump(mode="json")
+    assert restored["max_request_limit"] == 100
+    assert restored["max_requests"] == 5
+    assert restored["max_duration_seconds"] == 30
+    assert restored["max_cost_usd"] == saved["max_cost_usd"]

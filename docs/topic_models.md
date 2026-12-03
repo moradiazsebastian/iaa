@@ -22,6 +22,18 @@ tengan confianza 0, hasta `MAX_LLM_REASSIGN` por nivel.
   `n_topics=None` elige la cantidad automáticamente, hasta `MAX_AUTO_TOPICS` (8).
 - **`fit_presplit(texts, sublabels, n_topics, settings)`**: para el segundo nivel de BERTopic.
   Usa los subtópicos que ya se calcularon en el nivel 1 en lugar de volver a ajustar el modelo.
+- **`fit_subtopics(texts, n_topics, settings, min_cluster_size=...)`**: divide un tópico
+  sin jerarquía precalculada. Con la configuración inicial de KMeans, prefiere BERTopic
+  con pesos locales y recurre a KMeans + TF-IDF si faltan la dependencia o el modelo.
+  Registra `clustering_fallback` en la traza y conserva el mínimo de mensajes por hijo.
+  La preferencia automática no descarga pesos durante la ejecución. `SUBTOPIC_MODEL`
+  permite elegir un método explícito; si la raíz usa LDA o BERTopic se conserva ese
+  método mientras no se configure este valor.
+
+Se aplica a `TopicClusterer.split(level>1)`: divisiones aprobadas desde el chat y
+subdivisiones de la CLI y Análisis rápido. Se reutiliza primero la jerarquía fina si
+ya existe, y se respeta `prepared_fit` cuando el worker entregó un agrupamiento.
+La selección inicial BERTopic/worker del chat y sus aprobaciones siguen su flujo existente.
 
 ## Los métodos
 
@@ -44,8 +56,11 @@ stopwords, conservando hashtags).
 Requiere `pip install -e ".[bertopic]"`.
 
 1. Embeddings multilingües (`sentence-transformers`).
-2. BERTopic: reduce dimensión con UMAP (`random_state` fijo, para que sea reproducible) y
-   agrupa con HDBSCAN (`min_cluster_size = max(5, n/40)`). HDBSCAN decide cuántos tópicos
+2. BERTopic: reduce dimensión con UMAP (`random_state` fijo, inicio aleatorio para evitar
+   problemas espectrales con muestras pequeñas, dimensiones `min(5, n-2)` y vecinos
+   `min(15, n-1)`). Agrupa con HDBSCAN (`min_cluster_size = max(3, min(50, n//20))`,
+   `min_samples=1`, selección `eom`), respetando un mínimo mayor si lo pide la división.
+   HDBSCAN decide cuántos tópicos
    hay y marca como **outliers** (-1) los mensajes que no encajan en ninguno.
 3. Los outliers se asignan al tópico más cercano con confianza 0, así que son los primeros
    que revisa el LLM.
@@ -56,7 +71,10 @@ Requiere `pip install -e ".[bertopic]"`.
    subtópicos y, si hay más de `n_subtopics`, une los más parecidos.
 
 Si HDBSCAN encuentra menos de 2 tópicos (pasa con pocos mensajes), recurre a KMeans sobre los
-mismos embeddings.
+mismos embeddings y registra el cambio en la traza. Evita ajustar UMAP con menos de cuatro
+mensajes o si todos los embeddings son iguales. La herramienta mantiene el mínimo de
+12 mensajes para dividir. Estos parámetros reducen fallos técnicos con corpus pequeños;
+la calidad semántica depende del corpus y de los embeddings y debe revisarse con ejemplos.
 
 Como UMAP funciona mal con grupos chicos, `fit_presplit` no vuelve a correr BERTopic: trabaja
 sobre la jerarquía ya calculada. Los subtópicos con menos de 3 mensajes (típicamente mensajes

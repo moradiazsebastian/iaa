@@ -21,8 +21,9 @@ modelo o dataset sin afectar a los demás. `.env.example` es la plantilla versio
 | `llm_num_ctx` | `16384` | ventana de contexto para Ollama |
 | `data_path` | `data/sample/tweets.csv` | dataset a analizar |
 | `topic_model` | `kmeans` | `kmeans`, `lda` o `bertopic` (ver [topic_models.md](topic_models.md)) |
+| `subtopic_model` | `None` | método para dividir un tópico: por defecto prefiere BERTopic local cuando la raíz usa KMeans; conserva LDA/BERTopic si se eligieron para la raíz. `kmeans`, `lda` o `bertopic` fuerza el método de los niveles siguientes |
 | `embeddings` | `tfidf` | `tfidf` o `sentence-transformers`; solo para `kmeans` |
-| `max_llm_reassign` | `120` | máximo de mensajes dudosos u outliers que reclasifica el LLM por nivel |
+| `max_llm_reassign` | `1000` | máximo de mensajes dudosos u outliers que reclasifica el LLM por nivel |
 | `keyword_grounding` | `true` | keywords basadas en los datos: el LLM ajusta su primera lista con una búsqueda de sondeo (una llamada más). `false` = solo la primera lista |
 | `trace_full_prompts` | `False` | guardar los prompts completos en la traza (por defecto, truncados) |
 | `max_cost_usd` | `None` | presupuesto por corrida en USD; al alcanzarlo, la corrida sigue sin LLM ([observability.md](observability.md)) |

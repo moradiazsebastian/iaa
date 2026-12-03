@@ -17,7 +17,7 @@ result.assignments_frame().head()
 1. Crea `StaticSource(settings.data_path)` y `LLM(settings)`, salvo que se pasen otros
    (los tests pasan un LLM simulado).
 2. Arma el grafo con `build_graph()` y lo ejecuta con `graph.invoke(params)`.
-   `recursion_limit=500` permite que `split_topic` se repita muchas veces. El límite por
+   `recursion_limit=2000` permite que `split_topic` se repita muchas veces. El límite por
    defecto de LangGraph es 25 pasos.
 3. Mide el tiempo y devuelve un `AnalysisResult`.
 

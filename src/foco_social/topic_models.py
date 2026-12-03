@@ -23,6 +23,7 @@ from sklearn.preprocessing import normalize
 
 from foco_social.clustering import SPANISH_STOPWORDS, assignment_margin, cluster, embed
 from foco_social.config import Settings
+from foco_social.observability import get_tracer
 
 log = logging.getLogger(__name__)
 
@@ -49,8 +50,57 @@ def fit_topics(
     if method == "lda":
         return _fit_lda(texts, n_topics, settings.seed)
     if method == "bertopic":
-        return _fit_bertopic(texts, n_topics, settings.seed, settings.embedding_model)
+        return _fit_bertopic(
+            texts,
+            n_topics,
+            settings.seed,
+            settings.embedding_model,
+            min_cluster_size=min_cluster_size,
+        )
     return _fit_kmeans(texts, n_topics, settings, min_cluster_size)
+
+
+def subtopic_method(settings: Settings) -> str:
+    return settings.subtopic_model or (
+        settings.topic_model if settings.topic_model != "kmeans" else "bertopic"
+    )
+
+
+def fit_subtopics(
+    texts: list[str],
+    n_topics: int | None,
+    settings: Settings,
+    *,
+    min_cluster_size: int | None = None,
+) -> TopicFit:
+    method = subtopic_method(settings)
+    implicit_bertopic = settings.subtopic_model is None and settings.topic_model == "kmeans"
+    if not implicit_bertopic:
+        selected = settings.model_copy(update={"topic_model": method})
+        return fit_topics(texts, n_topics, selected, min_cluster_size=min_cluster_size)
+    try:
+        # La preferencia automática no descarga pesos durante una división interactiva.
+        return _fit_bertopic(
+            texts,
+            n_topics,
+            settings.seed,
+            settings.embedding_model,
+            local_files_only=True,
+            min_cluster_size=min_cluster_size,
+        )
+    except (ImportError, OSError) as exc:
+        log.warning(
+            "BERTopic local no disponible para subdividir; se usa KMeans: %s", type(exc).__name__
+        )
+        get_tracer().event(
+            "clustering_fallback",
+            requested="bertopic",
+            actual="kmeans",
+            reason="dependencia o modelo local no disponible",
+        )
+        return _fit_kmeans(
+            texts, n_topics, settings.model_copy(update={"embeddings": "tfidf"}), min_cluster_size
+        )
 
 
 def fit_presplit(
@@ -141,6 +191,9 @@ def _fit_bertopic(
     n_topics: int | None,
     seed: int,
     embedding_model: str = "paraphrase-multilingual-MiniLM-L12-v2",
+    *,
+    local_files_only: bool = False,
+    min_cluster_size: int | None = None,
 ) -> TopicFit:
     """BERTopic encuentra tópicos finos; se agrupan jerárquicamente en tópicos de nivel 1.
 
@@ -154,17 +207,29 @@ def _fit_bertopic(
         raise ImportError('TOPIC_MODEL=bertopic requiere: pip install -e ".[bertopic]"') from e
     from sklearn.cluster import HDBSCAN
 
-    X = embed(texts, "sentence-transformers", seed, embedding_model)
+    X = embed(
+        texts, "sentence-transformers", seed, embedding_model, local_files_only=local_files_only
+    )
     n = len(texts)
+    if n < 4 or len(np.unique(X.round(6), axis=0)) < 2:
+        labels, centroids = cluster(
+            X, n_topics, seed, max_k=MAX_AUTO_TOPICS, min_cluster_size=min_cluster_size
+        )
+        return TopicFit(labels=labels, confidence=assignment_margin(X, centroids))
     model = BERTopic(
         umap_model=UMAP(
             n_neighbors=min(15, n - 1),
-            n_components=5,
+            n_components=min(5, n - 2),
             min_dist=0.0,
             metric="cosine",
             random_state=seed,  # reproducible (desactiva el paralelismo de UMAP)
+            init="random",  # evita la inicialización espectral singular con muestras pequeñas
         ),
-        hdbscan_model=HDBSCAN(min_cluster_size=max(5, n // 40)),
+        hdbscan_model=HDBSCAN(
+            min_cluster_size=max(min_cluster_size or 3, min(50, n // 20)),
+            min_samples=1,
+            cluster_selection_method="eom",
+        ),
         vectorizer_model=CountVectorizer(stop_words=SPANISH_STOPWORDS, strip_accents="unicode"),
         calculate_probabilities=False,
     )
@@ -180,7 +245,15 @@ def _fit_bertopic(
     )
     if len(set(raw.tolist()) - {-1}) < 2:
         # Sin estructura suficiente: se recurre a KMeans sobre los mismos embeddings
-        labels, centroids = cluster(X, n_topics, seed, max_k=MAX_AUTO_TOPICS)
+        get_tracer().event(
+            "clustering_fallback",
+            requested="bertopic",
+            actual="kmeans",
+            reason="BERTopic no encontró al menos dos grupos",
+        )
+        labels, centroids = cluster(
+            X, n_topics, seed, max_k=MAX_AUTO_TOPICS, min_cluster_size=min_cluster_size
+        )
         return TopicFit(
             labels=labels,
             confidence=assignment_margin(X, centroids),
