@@ -1,18 +1,29 @@
 ﻿# Foco Social
 
-**Foco Social** analiza conversaciones de X (Twitter) y de datasets locales. En el chat
-describís la situación, revisás el plan y aprobás la búsqueda. El orquestador clasifica los
-mensajes, detecta tópicos y revisa si conviene reformular la búsqueda, cubrir otro período o
-dividir un tópico. También podés usar Análisis rápido (legacy) o la CLI.
+**Foco Social** analiza conversaciones de X (Twitter) y de datasets locales. El chat es la
+entrada principal. También están disponibles Análisis rápido (legacy) y la CLI.
 
-Construido con **LangGraph / LangChain**. El proveedor de LLM es configurable.
+## Monitoreo desde el chat
 
-El chat admite hasta 2000 mensajes por búsqueda en X, 5000 del dataset y 100 solicitudes
-de descarga. Clasifica por IA hasta 2000 mensajes en lotes de 20. Las propuestas iniciales
-de respaldo conservan sus tamaños habituales; las ampliaciones requieren aprobación.
-El texto del asistente admite Markdown con listas, tablas, enlaces y bloques de código.
+1. Describí qué querés investigar. El chat puede pedirte datos antes de preparar un plan
+   con consultas, fechas, límites y método de clasificación.
+2. Revisá, editá o aprobá la propuesta vigente. Con TwitterAPI.io configurado, el chat puede
+   buscar en X. En local, también podés usar el dataset sintético incluido.
+3. Consultá los tópicos, la cobertura y el costo acumulado. Podés pedir cifras o ejemplos de
+   una ronda, comparar rondas y seguir la etapa en curso desde el chat.
+4. Aprobá por separado cada búsqueda adicional, división de tópicos, reclasificación o
+   exploración con BERTopic Explorer. Las acciones de análisis reutilizan el corpus guardado
+   y el historial permite volver a las rondas y versiones anteriores.
 
-## Inicio rápido
+Cada búsqueda admite hasta 2000 mensajes de X o 5000 del dataset. En X se pueden configurar
+hasta 100 solicitudes de descarga. La clasificación con IA procesa hasta 2000 mensajes en
+lotes de 20. El plan muestra sus propios límites antes de la aprobación.
+
+El chat usa LangGraph y LangChain con proveedores de LLM configurables. Prefiere BERTopic
+para agrupar y propone KMeans cuando BERTopic no está disponible. Las subdivisiones pueden
+usar BERTopic aunque el agrupamiento anterior se haya hecho con KMeans.
+
+## Inicio rápido con la CLI
 
 Requiere Python 3.10+.
 
@@ -165,7 +176,10 @@ matched_accuracy ≈ 0.59. El LLM debería superar esta línea de base.
 | `MONITORING_MAX_COST_USD` | sin límite | presupuesto acumulado de las sesiones nuevas |
 | `TOPIC_MODEL` | `kmeans` | `kmeans`, `lda` o `bertopic` |
 | `EMBEDDINGS` | `tfidf` | solo para `kmeans`; `sentence-transformers` requiere `pip install -e ".[embeddings]"` |
-| `MAX_LLM_REASSIGN` | `120` | máximo de mensajes dudosos u outliers que reclasifica el LLM por nivel |
+| `SUBTOPIC_MODEL` | automático | permite fijar el método de subdivisión por separado |
+| `MAX_LLM_REASSIGN` | `1000` | máximo de mensajes dudosos u outliers que reclasifica el LLM por nivel |
+| `DATABASE_URL` / `POSTGRES_URL` | sin configurar | conexión para sesiones, historial y corridas de la app |
+| `ANALYSIS_WORKER_ENABLED` | `false` | habilita las capacidades de análisis del worker en la API |
 | `SEED` | `42` | |
 | `LANGSMITH_TRACING` | `false` | opcional: trazas en LangSmith con `LANGSMITH_API_KEY` |
 
@@ -213,29 +227,18 @@ Si se cambia un prompt o el modelo, la clave de la caché cambia y se vuelve a l
 ## App web
 
 El **Chat** abre en `/`, **Historial** en `/historial` y **Análisis rápido (legacy)** en `/analisis`.
-El historial reúne tus sesiones y las corridas de análisis rápido. La etapa en curso aparece al
-final del chat, arriba de la caja de texto. Los resultados muestran las versiones de tópicos
-y la cobertura. El botón de resumen en el encabezado muestra el aporte y costo de cada ronda.
-Si el agente sugiere otra búsqueda, podés pedirle que la prepare por chat. Si el proveedor
-falla, el resultado señala la falla de la descarga. La clasificación prioriza Decisions si está
-configurado, después un modelo con salida estructurada y luego reglas locales al armar el plan.
-Ante un evento reciente identificable, el primer plan puede usar una muestra de una página
-de X como contexto. La descarga del plan se aprueba en el chat.
-Antes de proponer el primer plan, el chat también puede responder preguntas o pedir datos
-imprescindibles. El historial conserva ese intercambio.
-Con los resultados guardados, podés pedir cifras de una ronda, comparar dos rondas o ver
-ejemplos de un tópico desde el chat.
-El chat prefiere BERTopic para agrupar. Lo ejecuta en un worker compatible o en la API local
-si tiene las dependencias. El plan muestra KMeans cuando BERTopic no está disponible.
-Con worker, la API descarga, clasifica, nombra y revisa. El worker agrupa el corpus guardado.
-El texto del agente puede llegar en fragmentos. La explicación del primer plan refleja la propuesta
-validada y aparece antes de los controles de aprobación. Los tópicos nuevos se nombran en español.
-Análisis rápido admite corridas en segundo plano y BERTopic cuando un worker está
-activo. [Configuración del worker](docs/worker.md)
+Cada sesión guardada tiene un enlace en `/monitoreo/{id}`. El historial reúne tus sesiones y
+las corridas de análisis rápido.
 
-La web usa Next.js con assistant-ui, la API usa FastAPI y el historial se guarda en Supabase en
-producción. Para ejecutar la app completa en local, prepará Python, Node.js 22 y pnpm, configurá
-`DATABASE_URL` para el historial y aplicá las migraciones:
+En producción, Vercel sirve Next.js con assistant-ui y la API FastAPI. Supabase guarda sesiones,
+corridas y trazas. Con el worker de Cloud Run habilitado, la API descarga y clasifica los
+mensajes, el worker agrupa el corpus guardado y la API retoma el nombrado y la revisión.
+El worker también ejecuta BERTopic Explorer y las corridas en segundo plano de Análisis rápido.
+[Operación del worker](docs/worker.md)
+
+Para ejecutar la app completa en local, seguí la instalación de Python de arriba, prepará
+Node.js 22 y pnpm y configurá `DATABASE_URL`. Para una prueba local podés usar
+`sqlite:///./foco.sqlite3`. Luego aplicá las migraciones y arrancá ambos servicios.
 
 ```bash
 foco db upgrade
@@ -283,7 +286,8 @@ Ver [instrucciones para agentes](AGENTS.md), [flujo de contribución](CONTRIBUTI
 
 ```bash
 pytest -q
-ruff check src tests && ruff format src tests
+ruff check src tests api
+ruff format --check src tests api
 ```
 
 La CI (GitHub Actions) corre lint, tests y una evaluación completa sin LLM. No necesita secretos.
