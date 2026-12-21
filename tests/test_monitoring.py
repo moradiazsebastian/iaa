@@ -1679,3 +1679,28 @@ def test_expanded_plan_limits_require_approval_and_reject_excess(
     assert (
         decide(client, body, "edit", scope={**scope, "max_tweets": maximum + 1}).status_code == 422
     )
+
+
+def test_discontinued_search_does_not_suggest_another_attempt(client, monkeypatch):
+    import httpx
+
+    from foco_social.sources import twitterapi
+
+    monkeypatch.setenv("TWITTERAPI_IO_API_KEY", "fake-tweet-test")
+    monkeypatch.setattr(twitterapi._pacer, "wait", lambda *args: True)
+    session = client.post("/api/sessions", json={"use_llm": False, "source": "twitterapi"}).json()
+    state = client.post(
+        f"/api/sessions/{session['id']}/messages",
+        json={"content": "Debate presidencial", "keywords": ["debate"]},
+    ).json()
+
+    def download(_, url, **kwargs):
+        return httpx.Response(
+            410, request=httpx.Request("GET", url), json={"code": "service_discontinued"}
+        )
+
+    monkeypatch.setattr(httpx.Client, "get", download)
+    finished = decide(client, state, "approve").json()
+    assert finished["result"]["stats"]["status"] == "source_error"
+    assert finished["review"]["next_scope"] is None
+    assert "TwitterAPI.io" in finished["review"]["reason"]

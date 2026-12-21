@@ -72,6 +72,7 @@ opcional `MAX_COST_USD` conserva la semántica estimada de las corridas actuales
 El agrupamiento inicial usa KMeans con cantidad automática de tópicos. Una búsqueda completa sin
 coincidencias se registra como `completed` con `result.stats.status = "no_matches"`.
 Si TwitterAPI.io informa un error y no hay mensajes analizables, la sesión registra `source_error`.
+Ante el cierre permanente (`410` con `service_discontinued`), la revisión no propone repetir la búsqueda.
 Si se conservan resultados, el chat indica que la cobertura es parcial. Las etiquetas del plan de X
 reflejan las alternativas compiladas y la sugerencia de otra búsqueda queda junto a su resultado.
 Mientras el agente trabaja, el indicador de etapa aparece como último mensaje de Foco Social,

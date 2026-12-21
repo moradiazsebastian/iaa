@@ -46,6 +46,12 @@ source.advance(timedelta(days=2))
 source.search(["debate"])  # solo mensajes de los dos primeros días
 ```
 
+## `twitterapi.py`: cierre del servicio de X
+
+Ante HTTP 410 con el código `service_discontinued`, `TwitterApiSource` deja de pedir páginas y
+ventanas, conserva los mensajes ya recibidos y registra cobertura parcial. El costo estimado
+sigue contando las filas facturables anteriores. Otros errores 410 solo afectan a su consulta.
+
 ## Para agregar una fuente (p. ej. la API de X)
 
 1. Crear `sources/x_api.py` con una clase que tenga `search(keywords, since, until, limit)` y

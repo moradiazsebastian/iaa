@@ -7,8 +7,9 @@ entrada principal. También están disponibles Análisis rápido (legacy) y la C
 
 1. Describí qué querés investigar. El chat puede pedirte datos antes de preparar un plan
    con consultas, fechas, límites y método de clasificación.
-2. Revisá, editá o aprobá la propuesta vigente. Con TwitterAPI.io configurado, el chat puede
-   buscar en X. En local, también podés usar el dataset sintético incluido.
+2. Revisá, editá o aprobá la propuesta vigente. [TwitterAPI.io](https://twitterapi.io/) cerró
+   el 19/12/2026. Para analizar el dataset local, iniciá una sesión nueva sin configurar
+   `TWITTERAPI_IO_API_KEY`. La búsqueda en X no cambia de fuente automáticamente.
 3. Consultá los tópicos, la cobertura y el costo acumulado. Podés pedir cifras o ejemplos de
    una ronda, comparar rondas y seguir la etapa en curso desde el chat.
 4. Aprobá por separado cada búsqueda adicional, división de tópicos, reclasificación o
@@ -150,7 +151,7 @@ Todas implementan `TweetSource.search(keywords, since, until, limit)` (`src/foco
 
 - `StaticSource`: dataset estático; también expone `sql()` de solo lectura.
 - `ReplaySource`: simula tiempo real reproduciendo el dataset por timestamp (`advance()` mueve el reloj).
-- `TwitterApiSource`: descarga de X con TwitterAPI.io a partir de consultas y límites aprobados en el chat.
+- `TwitterApiSource`: integración de X con TwitterAPI.io. [Cómo se registra el cierre](docs/sources.md).
 
 ## Evaluación
 
@@ -172,7 +173,7 @@ matched_accuracy ≈ 0.59. El LLM debería superar esta línea de base.
 | `LLM_EFFORT` | `low` | esfuerzo de razonamiento (solo Anthropic) |
 | `LLM_CACHE` | `true` | caché en disco de respuestas del LLM (`.cache/`) |
 | `DATA_PATH` | `data/sample/tweets.csv` | |
-| `TWITTERAPI_IO_API_KEY` | sin configurar | habilita la búsqueda en vivo de X en el chat |
+| `TWITTERAPI_IO_API_KEY` | sin configurar | selecciona TwitterAPI.io (servicio cerrado) |
 | `MONITORING_MAX_COST_USD` | sin límite | presupuesto acumulado de las sesiones nuevas |
 | `TOPIC_MODEL` | `kmeans` | `kmeans`, `lda` o `bertopic` |
 | `EMBEDDINGS` | `tfidf` | solo para `kmeans`; `sentence-transformers` requiere `pip install -e ".[embeddings]"` |

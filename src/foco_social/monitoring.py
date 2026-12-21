@@ -73,6 +73,7 @@ from foco_social.sources.twitterapi import (
     MAX_REQUESTS,
     PRICE_PER_ROW,
     RECENT_WINDOW,
+    SERVICE_DISCONTINUED,
     LiveCoverage,
     LiveSearchPlan,
     SearchClause,
@@ -2437,6 +2438,10 @@ def _review_live_search(proposal: Proposal, result: PilotResult) -> SearchReview
     if result.stats.get("status") == "analysis_error":
         return SearchReview(
             reason="La descarga quedó registrada. Revisá la configuración del análisis antes de continuar."
+        )
+    if coverage.provider_error == SERVICE_DISCONTINUED:
+        return SearchReview(
+            reason="TwitterAPI.io cerró de forma permanente. Podés iniciar otra sesión con el dataset local."
         )
     if coverage.provider_error == "HTTP 429":
         return SearchReview(

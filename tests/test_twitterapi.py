@@ -242,3 +242,24 @@ def test_saved_plan_exposes_current_editable_ceiling_without_expanding_approved_
     assert restored["max_requests"] == 5
     assert restored["max_duration_seconds"] == 30
     assert restored["max_cost_usd"] == saved["max_cost_usd"]
+
+
+@pytest.mark.parametrize(
+    "payload, stopped",
+    [({"code": "service_discontinued"}, True), ({"code": "gone"}, False), ([], False)],
+)
+def test_discontinued_search_stops_pending_windows_and_pages(monkeypatch, payload, stopped):
+    requests = mock_provider(
+        monkeypatch,
+        page([tweet(1)], "next"),
+        httpx.Response(410, json=payload),
+        page([{**tweet(2), "createdAt": "2023-03-01T15:00:00Z"}]),
+        page([tweet(3)]),
+    )
+    plan = twitterapi.compile_search(["debate"], START, END.replace(month=3))
+    source = twitterapi.TwitterApiSource("test", plan)
+    rows = source.search(["debate"])
+    assert len(requests) == (2 if stopped else 4)
+    assert [row.id for row in rows] == (["1"] if stopped else ["1", "2", "3"])
+    assert source.coverage.partial and source.coverage.reason == "provider_error"
+    assert source.coverage.estimated_cost_usd == pytest.approx(len(rows) * twitterapi.PRICE_PER_ROW)

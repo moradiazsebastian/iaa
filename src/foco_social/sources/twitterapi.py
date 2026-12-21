@@ -25,6 +25,7 @@ DOWNLOAD_TIME_BUDGET = 60
 PRICE_PER_ROW = 0.00015
 RECENT_WINDOW = timedelta(days=7)
 TRANSIENT_STATUS = {500, 502, 503, 504}
+SERVICE_DISCONTINUED = "HTTP 410 (service_discontinued)"
 QueryStatus = Literal["pending", "finished", "no_progress", "provider_error"]
 SearchTerm = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 _TOKEN = re.compile(r"[#@]?[^\W]+(?:[-'’][^\W]+)*")
@@ -279,6 +280,14 @@ class TwitterApiSource:
                         continue
                     window.status = "provider_error"
                     coverage.provider_error = f"HTTP {status}"
+                    if status == 410:
+                        try:
+                            error = exc.response.json()
+                        except ValueError:
+                            error = None
+                        if isinstance(error, dict) and error.get("code") == "service_discontinued":
+                            coverage.provider_error = SERVICE_DISCONTINUED
+                            break
                     if status in {401, 402, 403}:
                         break
                     continue
